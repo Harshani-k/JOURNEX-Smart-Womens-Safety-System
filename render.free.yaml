@@ -1,0 +1,88 @@
+# ==============================================================================
+# JOURNEX – FREE-TIER TESTING-ONLY Render Blueprint (render.free.yaml)
+#
+# WARNING: FOR TESTING & DEVELOPMENT ONLY.
+# DO NOT USE FOR REAL WOMEN'S SAFETY OR EMERGENCY MONITORING:
+#   - Free Web Service spins down after 15 min idle (~50-60s cold-start delay
+#     can delay or time out SOS, check-in, or route deviation alerts).
+#   - Free PostgreSQL EXPIRES 30 days after creation (14-day grace period before
+#     permanent deletion) and has NO automated backups.
+#   - Free Key Value (Redis/Valkey) is NON-PERSISTENT (25 MB RAM, 50 conns);
+#     rate-limit counters reset on restarts/maintenance.
+#   - Workspace cap: 750 free web-service instance hours/month.
+#   - 0.1 CPU / 512 MB RAM is insufficient for concurrent real-world tracking.
+#
+# Production Blueprint remains unchanged in `render.yaml`.
+# Render auto-detects `render.yaml` only; use this file as your exact reference
+# when provisioning FREE testing resources manually (or on a dedicated test branch).
+# All authentication, JWT, RBAC, PostgreSQL persistence, Redis rate limiting,
+# and emergency-alert safeguards remain FULLY ENABLED.
+# ==============================================================================
+
+services:
+  - type: web
+    name: journex-api-test
+    runtime: docker
+    plan: free
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    autoDeploy: false
+    envVars:
+      - key: FLASK_ENV
+        value: production
+      - key: FLASK_DEBUG
+        value: "0"
+      - key: APP_TIMEZONE
+        value: Asia/Kolkata
+      - key: ENABLE_PROXY_FIX
+        value: "1"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: journex-db-test
+          property: connectionString
+      - key: RATELIMIT_STORAGE_URI
+        fromService:
+          type: keyvalue
+          name: journex-redis-test
+          property: connectionString
+      - key: CORS_ORIGINS
+        sync: false
+      # Set MOCK for SMS-free testing or MSG91 only when testing with real DLT credentials.
+      # Do NOT disable emergency-event persistence or webhook verification safeguards.
+      - key: ALERT_PROVIDER_TYPE
+        sync: false
+      - key: MSG91_AUTH_KEY
+        sync: false
+      - key: MSG91_SENDER_ID
+        sync: false
+      - key: MSG91_TEMPLATE_ID
+        sync: false
+      - key: MSG91_OTP_TEMPLATE_ID
+        sync: false
+      - key: MSG91_WEBHOOK_SECRET
+        sync: false
+      # Single Gunicorn worker fits safely inside the 512 MB RAM free instance limit
+      # alongside scikit-learn / joblib / numpy / SQLAlchemy.
+      - key: GUNICORN_WORKERS
+        value: "1"
+      - key: GUNICORN_THREADS
+        value: "2"
+      - key: GUNICORN_TIMEOUT
+        value: "60"
+
+  - type: keyvalue
+    name: journex-redis-test
+    plan: free
+    maxmemoryPolicy: allkeys-lru
+    ipAllowList: []
+
+databases:
+  - name: journex-db-test
+    plan: free
+    databaseName: journex_test
+    user: journex_test_user
