@@ -1,0 +1,18 @@
+# Copy desired entries into gitignored android/local.properties OR export as CI env vars.
+# NEVER commit real keystore files (*.jks / *.keystore) or passwords to Git.
+#
+# Generate an upload keystore locally (store securely offline / password manager):
+#   keytool -genkeypair -v -keystore journex-upload.jks -alias journex-upload ^
+#     -keyalg RSA -keysize 2048 -validity 10000
+
+RELEASE_STORE_FILE=C:/secure-keys/journex-upload.jks
+RELEASE_STORE_PASSWORD=replace_with_keystore_password
+RELEASE_KEY_ALIAS=journex-upload
+RELEASE_KEY_PASSWORD=replace_with_key_password
+
+# Optional secondary India geocoding key (billed Google Maps Geocoding API)
+# Leave unset to use free Nominatim + Photon fallback only.
+# GOOGLE_GEOCODING_API_KEY=replace_with_google_geocoding_api_key
+
+# Build signed release AAB against your REAL deployed HTTPS backend:
+#   .\gradlew.bat :app:bundleRelease -PprodApiUrl=https://your-deployed-domain.example/

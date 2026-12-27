@@ -73,20 +73,69 @@ class LocationService:
             db.session.commit()
             logger.info("Inserted %d location fixes for journey_id=%d", len(new_entities), journey_id)
 
-            # Route deviation and unexpected stop evaluation
+            # Evaluate every accepted fix so a single valid off-corridor sample in a
+            # batched/offline upload is not hidden by a later on-corridor sample.
             try:
                 from app.services.deviation_service import DeviationService
-                latest = new_entities[-1]
-                fix_dict = {
-                    "latitude": latest.latitude,
-                    "longitude": latest.longitude,
-                    "accuracy": latest.accuracy,
-                    "speed": latest.speed,
-                    "recorded_at": latest.recorded_at
-                }
-                DeviationService.evaluate_location_fix(journey=journey, current_fix=fix_dict)
+                from app.services.emergency_service import EmergencyService
+
+                def dispatch_for_safety_event(safety_event):
+                    if safety_event is None:
+                        return
+                    trigger_by_type = {
+                        "ROUTE_DEVIATION": "ROUTE_DEVIATION_ESCALATION",
+                        "UNEXPECTED_STOP": "UNEXPECTED_STOP_ESCALATION",
+                    }
+                    trigger_type = trigger_by_type.get(safety_event.event_type)
+                    if not trigger_type:
+                        return
+                    try:
+                        EmergencyService.create_emergency_event(
+                            user_id=journey.user_id,
+                            journey_id=journey.id,
+                            trigger_type=trigger_type,
+                            latitude=safety_event.latitude,
+                            longitude=safety_event.longitude,
+                            accuracy=safety_event.accuracy,
+                            client_action_id=f"safety-event-{safety_event.id}",
+                        )
+                    except Exception:
+                        db.session.rollback()
+                        logger.exception(
+                            "Safety event %s was recorded, but emergency dispatch failed.",
+                            safety_event.id,
+                        )
+
+                # Evaluate every accepted fix: a single valid deviation must not be
+                # hidden by a later on-corridor fix in the same offline batch.
+                for location in sorted(new_entities, key=lambda item: item.recorded_at):
+                    safety_event = DeviationService.check_route_deviation(
+                        journey=journey,
+                        current_fix={
+                            "latitude": location.latitude,
+                            "longitude": location.longitude,
+                            "accuracy": location.accuracy,
+                            "speed": location.speed,
+                            "recorded_at": location.recorded_at
+                        }
+                    )
+                    dispatch_for_safety_event(safety_event)
+
+                latest = max(new_entities, key=lambda item: item.recorded_at)
+                stop_event = DeviationService.check_unexpected_stop(
+                    journey=journey,
+                    current_fix={
+                        "latitude": latest.latitude,
+                        "longitude": latest.longitude,
+                        "accuracy": latest.accuracy,
+                        "speed": latest.speed,
+                        "recorded_at": latest.recorded_at
+                    }
+                )
+                dispatch_for_safety_event(stop_event)
             except Exception as e:
-                logger.warning(f"Deviation check non-fatal error: {e}")
+                db.session.rollback()
+                logger.exception("Safety-event evaluation failed for journey_id=%s: %s", journey_id, e)
 
         return {
             "accepted_count": accepted_count,

@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import com.journex.safety.data.local.entity.ActiveJourneyEntity
 import com.journex.safety.data.local.entity.CheckInRecordEntity
 import com.journex.safety.data.local.entity.ContactEntity
 import com.journex.safety.data.local.entity.IncidentJournalEntity
@@ -24,12 +25,18 @@ interface SafetyProfileDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrUpdate(profile: SafetyProfileEntity)
+
+    @Query("DELETE FROM safety_profile")
+    suspend fun clearAll()
 }
 
 @Dao
 interface ContactDao {
-    @Query("SELECT * FROM trusted_contacts ORDER BY isPrimary DESC, name ASC")
+    @Query("SELECT * FROM trusted_contacts ORDER BY isPrimary DESC, priority ASC, name ASC")
     fun getAllContactsFlow(): Flow<List<ContactEntity>>
+
+    @Query("SELECT * FROM trusted_contacts ORDER BY isPrimary DESC, priority ASC, name ASC")
+    suspend fun getAllContacts(): List<ContactEntity>
 
     @Query("SELECT COUNT(*) FROM trusted_contacts")
     fun getContactsCountFlow(): Flow<Int>
@@ -37,11 +44,32 @@ interface ContactDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(contact: ContactEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(contacts: List<ContactEntity>)
+
     @Delete
     suspend fun delete(contact: ContactEntity)
 
     @Query("DELETE FROM trusted_contacts WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM trusted_contacts")
+    suspend fun clearAll()
+}
+
+@Dao
+interface ActiveJourneyDao {
+    @Query("SELECT * FROM active_journeys WHERE id = 1 LIMIT 1")
+    fun getActiveJourneyFlow(): Flow<ActiveJourneyEntity?>
+
+    @Query("SELECT * FROM active_journeys WHERE id = 1 LIMIT 1")
+    suspend fun getActiveJourney(): ActiveJourneyEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(journey: ActiveJourneyEntity)
+
+    @Query("DELETE FROM active_journeys")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -51,6 +79,9 @@ interface JourneyRecordDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(journey: JourneyRecordEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(journeys: List<JourneyRecordEntity>)
 
     @Query("DELETE FROM journey_records")
     suspend fun clearAll()
@@ -81,12 +112,18 @@ interface CheckInRecordDao {
 
     @Query("UPDATE checkin_records SET syncStatus = 'SYNCED', serverCheckinId = :serverId WHERE id = :id")
     suspend fun markSynced(id: Long, serverId: Long)
+
+    @Query("DELETE FROM checkin_records")
+    suspend fun clearAll()
 }
 
 @Dao
 interface IncidentJournalDao {
     @Query("SELECT * FROM incident_journal ORDER BY timestamp DESC")
     fun getAllIncidentsFlow(): Flow<List<IncidentJournalEntity>>
+
+    @Query("SELECT * FROM incident_journal WHERE userId = :userId ORDER BY timestamp DESC")
+    fun getIncidentsForUserFlow(userId: Int): Flow<List<IncidentJournalEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(incident: IncidentJournalEntity): Long
@@ -96,6 +133,9 @@ interface IncidentJournalDao {
 
     @Query("DELETE FROM incident_journal")
     suspend fun clearAll()
+
+    @Query("DELETE FROM incident_journal WHERE userId = :userId")
+    suspend fun clearForUser(userId: Int)
 }
 
 @Dao
@@ -120,6 +160,9 @@ interface JourneyLocationDao {
 
     @Query("SELECT COUNT(*) FROM journey_locations WHERE journeyId = :journeyId AND syncStatus = 'PENDING'")
     fun getUnsyncedCountFlow(journeyId: Long): Flow<Int>
+
+    @Query("DELETE FROM journey_locations")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -150,6 +193,9 @@ interface SafetyEventDao {
 
     @Query("UPDATE safety_events SET syncStatus = 'SYNCED', serverEventId = :serverEventId WHERE id = :id")
     suspend fun markSynced(id: Long, serverEventId: Long)
+
+    @Query("DELETE FROM safety_events")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -168,6 +214,9 @@ interface RiskAnalysisDao {
 
     @Query("DELETE FROM risk_analyses WHERE journeyId = :journeyId")
     suspend fun clearForJourney(journeyId: Long)
+
+    @Query("DELETE FROM risk_analyses")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -177,6 +226,9 @@ interface EmergencyEventDao {
 
     @Query("SELECT * FROM emergency_events WHERE status = 'ACTIVE' ORDER BY triggerTimestamp DESC LIMIT 1")
     suspend fun getActiveEmergency(): com.journex.safety.data.local.entity.EmergencyEventEntity?
+
+    @Query("SELECT * FROM emergency_events WHERE syncStatus IN ('PENDING', 'FAILED') ORDER BY triggerTimestamp ASC")
+    suspend fun getUnsyncedEmergencies(): List<com.journex.safety.data.local.entity.EmergencyEventEntity>
 
     @Query("SELECT * FROM emergency_events WHERE journeyId = :journeyId ORDER BY triggerTimestamp DESC LIMIT 1")
     fun getLatestForJourneyFlow(journeyId: Long): Flow<com.journex.safety.data.local.entity.EmergencyEventEntity?>
@@ -198,6 +250,9 @@ interface EmergencyEventDao {
 
     @Query("UPDATE emergency_events SET syncStatus = 'SYNCED', serverEventId = :serverId WHERE id = :id")
     suspend fun markSynced(id: Long, serverId: Long)
+
+    @Query("DELETE FROM emergency_events")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -213,4 +268,7 @@ interface EmergencyAlertDispatchDao {
 
     @Query("DELETE FROM emergency_alert_dispatches WHERE emergencyEventId = :eventId")
     suspend fun clearForEvent(eventId: Long)
+
+    @Query("DELETE FROM emergency_alert_dispatches")
+    suspend fun clearAll()
 }

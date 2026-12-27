@@ -12,17 +12,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -32,10 +32,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.journex.safety.ui.components.JournexTopAppBar
+import androidx.compose.ui.unit.sp
+import com.journex.safety.ui.components.AppCard
+import com.journex.safety.ui.components.AppDimens
+import com.journex.safety.ui.components.AppTopBar
+import com.journex.safety.ui.components.EmptyState
+import com.journex.safety.ui.components.ErrorState
+import com.journex.safety.ui.components.StatusBadge
+import com.journex.safety.ui.theme.EmergencyRed
+import com.journex.safety.ui.theme.EmergencyRedContainer
 import com.journex.safety.ui.theme.GuardianTeal
 import com.journex.safety.ui.theme.GuardianTealContainer
-import com.journex.safety.ui.theme.LavenderBorder
+import com.journex.safety.ui.theme.PurplePrimary
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -46,18 +54,32 @@ fun HistoryScreen(
     onNavigateBack: () -> Unit
 ) {
     val records by viewModel.journeyRecords.collectAsState()
+    val uiState by viewModel.uiState.collectAsState()
     val dateFormat = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()) }
 
     Scaffold(
         topBar = {
-            JournexTopAppBar(
+            AppTopBar(
                 title = "Journey History & Records",
                 canNavigateBack = true,
                 onNavigateBack = onNavigateBack,
                 actions = {
+                    IconButton(onClick = { viewModel.refreshHistory() }) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh History",
+                            tint = PurplePrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                     if (records.isNotEmpty()) {
                         IconButton(onClick = { viewModel.clearAll() }) {
-                            Icon(imageVector = Icons.Default.DeleteSweep, contentDescription = "Clear History")
+                            Icon(
+                                imageVector = Icons.Default.DeleteSweep,
+                                contentDescription = "Clear Local Cache",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }
@@ -69,117 +91,112 @@ fun HistoryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = AppDimens.ScreenPaddingHorizontal),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Past Travel Records (Persisted in Room)",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Archived journeys, verified arrival times, and check-in adherence logs saved locally on your device.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            if (uiState.isLoading) {
+                item {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = PurplePrimary
+                    )
+                }
             }
 
-            if (records.isEmpty()) {
+            if (uiState.errorMessage != null) {
                 item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = "No Journey Records Yet",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "When you complete a monitored journey, its safety log will appear here.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                    ErrorState(
+                        message = uiState.errorMessage!!,
+                        onRetry = { viewModel.refreshHistory() }
+                    )
+                }
+            }
+
+            item {
+                Spacer(modifier = Modifier.height(2.dp))
+                Column {
+                    Text(
+                        text = "Past Travel Records",
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Verified completed and cancelled journeys synchronized with your JOURNEX account.",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (records.isEmpty() && !uiState.isLoading) {
+                item {
+                    EmptyState(
+                        title = "No Journey Records Yet",
+                        description = "When you complete a monitored journey, its verified safety log and arrival time will appear here.",
+                        icon = Icons.Default.History
+                    )
                 }
             } else {
                 items(records, key = { it.id }) { record ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = CardDefaults.outlinedCardBorder().copy(
-                            brush = androidx.compose.ui.graphics.SolidColor(LavenderBorder)
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp)
+                    val isCompleted = record.status != "CANCELLED"
+                    AppCard(internalPadding = 12.dp) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = record.destination,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    text = record.journeyTitle.ifBlank { record.destination },
+                                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
                                     fontWeight = FontWeight.Bold
                                 )
-                                Surface(
-                                    color = GuardianTealContainer,
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
+                                if (record.startLocationName.isNotBlank()) {
                                     Text(
-                                        text = "COMPLETED",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = GuardianTeal,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        text = "${record.startLocationName} → ${record.destination}",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
-
-                            Spacer(modifier = Modifier.height(4.dp))
-
-                            Text(
-                                text = "${dateFormat.format(Date(record.timestamp))} • ${record.distanceKm} (${record.durationMinutes} mins)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.outline
+                            StatusBadge(
+                                text = record.status,
+                                containerColor = if (isCompleted) GuardianTealContainer else EmergencyRedContainer,
+                                contentColor = if (isCompleted) GuardianTeal else EmergencyRed
                             )
+                        }
 
-                            Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
 
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = "Safe",
-                                    tint = GuardianTeal,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = record.safetyStatus,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = GuardianTeal,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
+                        Text(
+                            text = "${dateFormat.format(Date(record.timestamp))} • ${record.distanceKm} (${record.durationMinutes} mins)",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = MaterialTheme.colorScheme.outline
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (isCompleted) Icons.Default.CheckCircle else Icons.Default.Cancel,
+                                contentDescription = record.status,
+                                tint = if (isCompleted) GuardianTeal else EmergencyRed,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = record.safetyStatus,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                color = if (isCompleted) GuardianTeal else EmergencyRed,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }
+            }
+
+            item {
+                Spacer(modifier = Modifier.height(10.dp))
             }
         }
     }

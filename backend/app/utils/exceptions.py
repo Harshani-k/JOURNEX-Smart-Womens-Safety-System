@@ -30,3 +30,11 @@ class NotFoundException(APIException):
 class ConflictException(APIException):
     status_code = 409
     message = "Conflict. A resource with these attributes already exists."
+
+class TooManyRequestsException(APIException):
+    status_code = 429
+    message = "Too many requests. Please wait before trying again."
+
+class ServiceUnavailableException(APIException):
+    status_code = 503
+    message = "Service temporarily unavailable."

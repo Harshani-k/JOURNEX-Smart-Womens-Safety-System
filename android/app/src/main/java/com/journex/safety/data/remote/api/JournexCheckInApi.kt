@@ -50,6 +50,11 @@ interface JournexCheckInApi {
         @Header("Authorization") token: String
     ): Response<LocationApiResponse<CheckInDto>>
 
+    @POST("api/v1/checkins/detect-missed")
+    suspend fun detectMissedCheckIns(
+        @Header("Authorization") token: String
+    ): Response<LocationApiResponse<Map<String, Int>>>
+
     @GET("api/v1/journeys/{journey_id}/delay")
     suspend fun getDelayStatus(
         @Path("journey_id") journeyId: Long,

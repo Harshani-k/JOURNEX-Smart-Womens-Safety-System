@@ -30,6 +30,16 @@ class CheckInRepository(
         private val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }
+
+        private fun parseIsoToMillis(iso: String?): Long? {
+            if (iso.isNullOrBlank()) return null
+            return try {
+                val cleaned = iso.replace(Regex("\\.\\d+"), "").replace("+00:00", "Z")
+                isoFormat.parse(cleaned)?.time
+            } catch (_: Exception) {
+                null
+            }
+        }
     }
 
     fun getLatestCheckInFlow(journeyId: Long): Flow<CheckInRecordEntity?> {
@@ -41,13 +51,59 @@ class CheckInRepository(
     }
 
     /**
+     * Fetches current pending check-in from server if available, or schedules next check-in.
+     */
+    suspend fun ensureActiveCheckIn(
+        context: Context,
+        journeyId: Long,
+        intervalMinutes: Int = 10,
+        gracePeriodMinutes: Int = 6
+    ): CheckInRecordEntity = withContext(Dispatchers.IO) {
+        val localLatest = checkInDao.getLatestCheckIn(journeyId)
+        if (localLatest != null && (localLatest.status == "SCHEDULED" || localLatest.status == "REMINDED")) {
+            return@withContext localLatest
+        }
+
+        val token = authTokenProvider()
+        if (token != null) {
+            try {
+                val pendingResp = checkInApi.getPendingCheckIn(journeyId, "Bearer $token")
+                val serverDto = pendingResp.body()?.data
+                if (pendingResp.isSuccessful && serverDto != null) {
+                    val entity = CheckInRecordEntity(
+                        journeyId = journeyId,
+                        status = serverDto.status,
+                        serverCheckinId = serverDto.id,
+                        scheduledAt = parseIsoToMillis(serverDto.scheduledAt) ?: System.currentTimeMillis(),
+                        deadlineAt = parseIsoToMillis(serverDto.deadlineAt) ?: (System.currentTimeMillis() + 360_000L),
+                        clientActionId = serverDto.clientActionId ?: UUID.randomUUID().toString(),
+                        syncStatus = "SYNCED"
+                    )
+                    val localId = checkInDao.insert(entity)
+                    CheckInNotificationManager.scheduleCheckInAlarm(
+                        context = context,
+                        journeyId = journeyId,
+                        checkInId = localId,
+                        triggerAtMillis = entity.scheduledAt
+                    )
+                    return@withContext entity.copy(id = localId)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to query remote pending check-in: ${e.message}")
+            }
+        }
+
+        scheduleNextCheckIn(context, journeyId, intervalMinutes, gracePeriodMinutes)
+    }
+
+    /**
      * Initializes a new scheduled check-in locally and attempts to sync to backend.
      */
     suspend fun scheduleNextCheckIn(
         context: Context,
         journeyId: Long,
-        intervalMinutes: Int = 15,
-        gracePeriodMinutes: Int = 3
+        intervalMinutes: Int = 10,
+        gracePeriodMinutes: Int = 6
     ): CheckInRecordEntity = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val scheduledAt = now + (intervalMinutes * 60 * 1000L)
@@ -87,7 +143,7 @@ class CheckInRepository(
                 if (resp.isSuccessful && resp.body()?.data != null) {
                     val serverDto = resp.body()!!.data!!
                     checkInDao.markSynced(localId, serverDto.id)
-                    Log.i(TAG, "Synced scheduled check-in $localId with backend id ${serverDto.id}")
+                    return@withContext inserted.copy(serverCheckinId = serverDto.id, syncStatus = "SYNCED")
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Offline or backend unreachable for schedule check-in: ${e.message}")
@@ -95,6 +151,10 @@ class CheckInRepository(
         }
 
         inserted
+    }
+
+    suspend fun markCheckInMissed(checkInId: Long) = withContext(Dispatchers.IO) {
+        checkInDao.updateStatus(checkInId, "MISSED", null, "PENDING")
     }
 
     /**
@@ -105,6 +165,7 @@ class CheckInRepository(
     suspend fun confirmSafety(journeyId: Long, checkInId: Long): CheckInRecordEntity? = withContext(Dispatchers.IO) {
         val checkIn = if (checkInId > 0) {
             checkInDao.getLatestCheckIn(journeyId)?.takeIf { it.id == checkInId }
+                ?: checkInDao.getLatestCheckIn(journeyId)
         } else {
             checkInDao.getLatestCheckIn(journeyId)
         } ?: return@withContext null
@@ -114,7 +175,7 @@ class CheckInRepository(
         // Check if deadline already passed locally
         if (now > checkIn.deadlineAt) {
             Log.w(TAG, "Cannot confirm safety: Check-in deadline expired ($now > ${checkIn.deadlineAt})")
-            checkInDao.updateStatus(checkIn.id, "MISSED", checkIn.respondedAt, "SYNCED")
+            checkInDao.updateStatus(checkIn.id, "MISSED", checkIn.respondedAt, "PENDING")
             return@withContext checkIn.copy(status = "MISSED")
         }
 
@@ -126,30 +187,44 @@ class CheckInRepository(
             syncStatus = "PENDING"
         )
 
-        val updated = checkIn.copy(
+        var updated = checkIn.copy(
             status = "CONFIRMED_SAFE",
             respondedAt = now,
             syncStatus = "PENDING"
         )
 
-        // Sync with backend
+        // Sync with backend (create remotely first if it was created offline)
         val token = authTokenProvider()
-        if (token != null && checkIn.serverCheckinId != null) {
+        if (token != null) {
             try {
-                val req = CheckInConfirmRequest(
-                    respondedAt = isoFormat.format(Date(now)),
-                    responseType = "MANUAL_TAP",
-                    clientActionId = checkIn.clientActionId
-                )
-                val resp = checkInApi.confirmCheckIn(checkIn.serverCheckinId, req, "Bearer $token")
-                if (resp.isSuccessful) {
-                    checkInDao.updateStatus(checkIn.id, "CONFIRMED_SAFE", now, "SYNCED")
-                    Log.i(TAG, "Successfully synced CONFIRMED_SAFE for checkin ${checkIn.id}")
-                } else if (resp.code() == 409) {
-                    // Conflict / Expired on server: Never silently convert late offline confirmation
-                    Log.w(TAG, "Server rejected confirmation: marked MISSED by server.")
-                    checkInDao.updateStatus(checkIn.id, "MISSED", now, "SYNCED")
-                    return@withContext updated.copy(status = "MISSED", syncStatus = "SYNCED")
+                var serverId = checkIn.serverCheckinId
+                if (serverId == null) {
+                    val createReq = CheckInCreateRequest(
+                        scheduledAt = isoFormat.format(Date(checkIn.scheduledAt)),
+                        deadlineAt = isoFormat.format(Date(checkIn.deadlineAt)),
+                        clientActionId = checkIn.clientActionId
+                    )
+                    val createResp = checkInApi.createCheckIn(journeyId, createReq, "Bearer $token")
+                    if (createResp.isSuccessful && createResp.body()?.data != null) {
+                        serverId = createResp.body()!!.data!!.id
+                        checkInDao.markSynced(checkIn.id, serverId)
+                    }
+                }
+
+                if (serverId != null) {
+                    val req = CheckInConfirmRequest(
+                        respondedAt = isoFormat.format(Date(now)),
+                        responseType = "MANUAL_TAP",
+                        clientActionId = checkIn.clientActionId
+                    )
+                    val resp = checkInApi.confirmCheckIn(serverId, req, "Bearer $token")
+                    if (resp.isSuccessful) {
+                        checkInDao.updateStatus(checkIn.id, "CONFIRMED_SAFE", now, "SYNCED")
+                        updated = updated.copy(serverCheckinId = serverId, syncStatus = "SYNCED")
+                    } else if (resp.code() == 409) {
+                        checkInDao.updateStatus(checkIn.id, "MISSED", now, "PENDING")
+                        return@withContext updated.copy(status = "MISSED", syncStatus = "PENDING")
+                    }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Network offline. Confirmation buffered locally: ${e.message}")
@@ -169,13 +244,36 @@ class CheckInRepository(
 
         for (item in pending) {
             try {
-                if (item.status == "CONFIRMED_SAFE" && item.serverCheckinId != null) {
-                    val req = CheckInConfirmRequest(
-                        respondedAt = item.respondedAt?.let { isoFormat.format(Date(it)) },
-                        responseType = item.responseType ?: "MANUAL_TAP",
+                var serverId = item.serverCheckinId
+                if (serverId == null) {
+                    val createReq = CheckInCreateRequest(
+                        scheduledAt = isoFormat.format(Date(item.scheduledAt)),
+                        deadlineAt = isoFormat.format(Date(item.deadlineAt)),
                         clientActionId = item.clientActionId
                     )
-                    val resp = checkInApi.confirmCheckIn(item.serverCheckinId, req, "Bearer $token")
+                    val createResp = checkInApi.createCheckIn(item.journeyId, createReq, "Bearer $token")
+                    if (createResp.isSuccessful && createResp.body()?.data != null) {
+                        serverId = createResp.body()!!.data!!.id
+                        checkInDao.markSynced(item.id, serverId)
+                        if (item.status == "SCHEDULED") {
+                            syncedCount++
+                        }
+                    }
+                }
+
+                if (item.status == "MISSED" && serverId != null) {
+                    checkInApi.detectMissedCheckIns("Bearer $token")
+                    checkInDao.updateStatus(item.id, "MISSED", item.respondedAt, "SYNCED")
+                    syncedCount++
+                }
+
+                if (item.status == "CONFIRMED_SAFE" && serverId != null) {
+                    val req = CheckInConfirmRequest(
+                        respondedAt = item.respondedAt?.let { isoFormat.format(Date(it)) },
+                        responseType = "OFFLINE_SYNC",
+                        clientActionId = item.clientActionId
+                    )
+                    val resp = checkInApi.confirmCheckIn(serverId, req, "Bearer $token")
                     if (resp.isSuccessful) {
                         checkInDao.updateStatus(item.id, "CONFIRMED_SAFE", item.respondedAt, "SYNCED")
                         syncedCount++
@@ -188,6 +286,27 @@ class CheckInRepository(
             }
         }
         syncedCount
+    }
+
+    /**
+     * Runs the server-side missed-check-in sweep for the signed-in user.
+     * The backend applies the configured six-minute check-in grace and starts
+     * an idempotent emergency event for each missed check-in.
+     */
+    suspend fun detectMissedCheckIns(): Int = withContext(Dispatchers.IO) {
+        val token = authTokenProvider() ?: return@withContext 0
+        try {
+            val response = checkInApi.detectMissedCheckIns("Bearer $token")
+            if (response.isSuccessful) {
+                response.body()?.data?.get("missed_count") ?: 0
+            } else {
+                Log.w(TAG, "Missed check-in sweep failed: HTTP ${response.code()}")
+                0
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Missed check-in sweep unavailable: ${e.message}")
+            0
+        }
     }
 
     /**

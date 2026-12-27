@@ -1,6 +1,7 @@
 import logging
 from flask import Blueprint, request
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from app.utils.decorators import role_required
 from app.services.contact_service import ContactService
 from app.utils.validators import validate_trusted_contact_payload
 from app.utils.response import api_response
@@ -11,7 +12,7 @@ logger = logging.getLogger(__name__)
 contacts_bp = Blueprint("contacts", __name__)
 
 @contacts_bp.route("", methods=["GET"])
-@jwt_required()
+@role_required("USER")
 def list_contacts():
     """List all trusted emergency contacts for the authenticated user."""
     user_id = int(get_jwt_identity())
@@ -24,7 +25,7 @@ def list_contacts():
     )
 
 @contacts_bp.route("", methods=["POST"])
-@jwt_required()
+@role_required("USER")
 def add_contact():
     """Add a new trusted emergency contact for the authenticated user."""
     user_id = int(get_jwt_identity())
@@ -42,7 +43,7 @@ def add_contact():
     )
 
 @contacts_bp.route("/<int:contact_id>", methods=["GET"])
-@jwt_required()
+@role_required("USER")
 def get_contact(contact_id: int):
     """Retrieve an individual trusted contact belonging to the authenticated user."""
     user_id = int(get_jwt_identity())
@@ -55,7 +56,7 @@ def get_contact(contact_id: int):
     )
 
 @contacts_bp.route("/<int:contact_id>", methods=["PUT"])
-@jwt_required()
+@role_required("USER")
 def update_contact(contact_id: int):
     """Update an existing trusted contact for the authenticated user."""
     user_id = int(get_jwt_identity())
@@ -73,7 +74,7 @@ def update_contact(contact_id: int):
     )
 
 @contacts_bp.route("/<int:contact_id>", methods=["DELETE"])
-@jwt_required()
+@role_required("USER")
 def delete_contact(contact_id: int):
     """Delete a trusted contact belonging to the authenticated user."""
     user_id = int(get_jwt_identity())
@@ -86,7 +87,7 @@ def delete_contact(contact_id: int):
     )
 
 @contacts_bp.route("/<int:contact_id>/primary", methods=["PATCH"])
-@jwt_required()
+@role_required("USER")
 def set_primary(contact_id: int):
     """Designate a trusted contact as the primary emergency contact."""
     user_id = int(get_jwt_identity())
@@ -94,6 +95,19 @@ def set_primary(contact_id: int):
     return api_response(
         data=contact,
         message="Primary trusted contact updated successfully.",
+        status_code=200,
+        success=True
+    )
+
+@contacts_bp.route("/<int:contact_id>/invite-code", methods=["GET", "POST"])
+@role_required("USER")
+def get_contact_invite_code(contact_id: int):
+    """Retrieve or generate an invitation code for a guardian to link with this contact."""
+    user_id = int(get_jwt_identity())
+    invite_info = ContactService.get_or_create_invite_code(user_id, contact_id)
+    return api_response(
+        data=invite_info,
+        message="Contact invitation code retrieved successfully.",
         status_code=200,
         success=True
     )

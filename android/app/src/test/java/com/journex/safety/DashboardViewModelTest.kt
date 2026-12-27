@@ -1,6 +1,8 @@
 package com.journex.safety
 
 import com.journex.safety.ui.screens.dashboard.DashboardViewModel
+import com.journex.safety.ui.screens.profile.ProfileSyncStatus
+import com.journex.safety.ui.screens.profile.ProfileUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -74,17 +76,36 @@ class DashboardViewModelTest {
     }
 
     @Test
-    fun triggerEmergencySos_setsEmergencyAlertInState() = runTest {
+    fun triggerEmergencySos_withoutRepositoryNeverClaimsDelivered() = runTest {
         viewModel.triggerEmergencySos()
 
         val state = viewModel.uiState.value
         assertNotNull(state.snackbarMessage)
         assertTrue(
-            "Snackbar should contain EMERGENCY ALERT DISPATCHED",
-            state.snackbarMessage!!.contains("EMERGENCY ALERT DISPATCHED")
+            "Snackbar must truthfully report no alert was sent when repository is unavailable",
+            state.snackbarMessage!!.contains("No alert was sent", ignoreCase = true)
+        )
+        assertFalse(
+            "Snackbar must never falsely claim DISPATCHED when no backend repository exists",
+            state.snackbarMessage!!.contains("DISPATCHED", ignoreCase = true)
         )
 
         viewModel.clearSnackbarMessage()
         assertNull(viewModel.uiState.value.snackbarMessage)
+    }
+
+    @Test
+    fun initialState_defaultsGreetingToTravelerWhenNameMissing() {
+        assertEquals("Traveler", viewModel.uiState.value.userName)
+    }
+
+    @Test
+    fun profileSyncStatus_exposesAccurateStates() {
+        val defaultState = ProfileUiState()
+        assertEquals(ProfileSyncStatus.LOCAL, defaultState.syncStatus)
+        assertEquals("Local", ProfileSyncStatus.LOCAL.label)
+        assertEquals("Syncing", ProfileSyncStatus.SYNCING.label)
+        assertEquals("Synced", ProfileSyncStatus.SYNCED.label)
+        assertEquals("Sync Failed", ProfileSyncStatus.SYNC_FAILED.label)
     }
 }

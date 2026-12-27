@@ -9,15 +9,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -32,12 +27,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.journex.safety.data.repository.JournexRepository
-import com.journex.safety.ui.components.JournexTopAppBar
+import com.journex.safety.data.security.PrivacyPreferences
+import com.journex.safety.ui.components.AppCard
+import com.journex.safety.ui.components.AppDimens
+import com.journex.safety.ui.components.AppTopBar
+import com.journex.safety.ui.components.SecondaryButton
 import com.journex.safety.ui.theme.EmergencyRed
-import com.journex.safety.ui.theme.LavenderBorder
 import com.journex.safety.ui.theme.PurplePrimary
 import kotlinx.coroutines.launch
 
@@ -46,8 +46,10 @@ fun PrivacyScreen(
     repository: JournexRepository? = null,
     onNavigateBack: () -> Unit
 ) {
-    var shareLocationOnDemandOnly by remember { mutableStateOf(true) }
-    var incognitoJourneyMode by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val privacyPrefs = remember { PrivacyPreferences(context) }
+    var shareLocationOnDemandOnly by remember { mutableStateOf(privacyPrefs.isEmergencyOnlyGpsBroadcast()) }
+    var incognitoJourneyMode by remember { mutableStateOf(privacyPrefs.isIncognitoJourneyMode()) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -55,7 +57,7 @@ fun PrivacyScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            JournexTopAppBar(
+            AppTopBar(
                 title = "Privacy Controls",
                 canNavigateBack = true,
                 onNavigateBack = onNavigateBack
@@ -67,89 +69,81 @@ fun PrivacyScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = AppDimens.ScreenPaddingHorizontal),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
 
-            Text(
-                text = "Privacy by Design",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "JOURNEX processes travel data locally on your device. GPS coordinates are only shared with guardians during verified emergency escalations.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Column {
+                Text(
+                    text = "Privacy by Design",
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "JOURNEX processes travel data locally on your device. GPS coordinates are only shared with guardians during verified emergency escalations.",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
             // Switch 1: Broadcast Only on Escalation
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = CardDefaults.outlinedCardBorder().copy(
-                    brush = androidx.compose.ui.graphics.SolidColor(LavenderBorder)
-                )
-            ) {
+            AppCard(internalPadding = 14.dp) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Emergency-Only GPS Broadcast",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
                             fontWeight = FontWeight.Bold
                         )
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = "Transmit coordinates to guardians only during Level 2 & 3 escalations.",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Switch(
                         checked = shareLocationOnDemandOnly,
-                        onCheckedChange = { shareLocationOnDemandOnly = it },
+                        onCheckedChange = {
+                            shareLocationOnDemandOnly = it
+                            privacyPrefs.setEmergencyOnlyGpsBroadcast(it)
+                        },
                         colors = SwitchDefaults.colors(checkedThumbColor = PurplePrimary)
                     )
                 }
             }
 
             // Switch 2: Incognito Journey Mode
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = CardDefaults.outlinedCardBorder().copy(
-                    brush = androidx.compose.ui.graphics.SolidColor(LavenderBorder)
-                )
-            ) {
+            AppCard(internalPadding = 14.dp) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Incognito Journey Mode",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
                             fontWeight = FontWeight.Bold
                         )
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = "Do not save trip coordinates to past travel history logs.",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Switch(
                         checked = incognitoJourneyMode,
-                        onCheckedChange = { incognitoJourneyMode = it },
+                        onCheckedChange = {
+                            incognitoJourneyMode = it
+                            privacyPrefs.setIncognitoJourneyMode(it)
+                        },
                         colors = SwitchDefaults.colors(checkedThumbColor = PurplePrimary)
                     )
                 }
@@ -158,26 +152,21 @@ fun PrivacyScreen(
             Spacer(modifier = Modifier.weight(1f))
 
             // Data Wipe Action
-            OutlinedButton(
+            SecondaryButton(
+                text = "Clear All Local History & Journal",
+                icon = Icons.Default.Delete,
+                contentColor = EmergencyRed,
+                borderColor = EmergencyRed.copy(alpha = 0.5f),
                 onClick = {
                     scope.launch {
                         repository?.clearJourneyHistory()
                         repository?.clearIncidentLogs()
                         snackbarHostState.showSnackbar("All local journey history and incident logs wiped cleanly.")
                     }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = EmergencyRed)
-            ) {
-                Icon(imageVector = Icons.Default.Delete, contentDescription = "Wipe")
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Clear All Local History & Journal", fontWeight = FontWeight.Bold)
-            }
+                }
+            )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
         }
     }
 }

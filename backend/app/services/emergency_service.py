@@ -166,11 +166,11 @@ class EmergencyService:
             d.status = "FAILED"
             d.error_message = "Event cancelled before delivery."
 
-        # Send cancellation SMS update to contacts who received earlier alerts
+        # Send cancellation update to contacts who received earlier alerts
         user = User.query.filter_by(id=user_id).first()
         delivered_dispatches = EmergencyAlertDispatch.query.filter(
             EmergencyAlertDispatch.emergency_event_id == event.id,
-            EmergencyAlertDispatch.status.in_(["SENT", "DELIVERED"])
+            EmergencyAlertDispatch.status.in_(["SENT", "DELIVERED", "DELIVERY_CONFIRMED", "MOCK_LOGGED"])
         ).all()
 
         provider = get_alert_provider()
@@ -208,9 +208,12 @@ class EmergencyService:
         if event.user_id != user_id:
             raise ForbiddenException("You do not have permission to view this emergency event.")
 
+        provider = get_alert_provider()
         data = event.to_dict()
         dispatches = EmergencyAlertDispatch.query.filter_by(emergency_event_id=event.id).all()
         data["dispatches"] = [d.to_dict() for d in dispatches]
+        data["provider_mode"] = getattr(provider, "provider_name", "MOCK")
+        data["real_sms_enabled"] = not getattr(provider, "is_mock", True)
         return data
 
     @staticmethod
@@ -223,11 +226,14 @@ class EmergencyService:
         if event.user_id != user_id:
             raise ForbiddenException("You do not have permission to view delivery status for this event.")
 
+        provider = get_alert_provider()
         dispatches = EmergencyAlertDispatch.query.filter_by(emergency_event_id=event.id).all()
         return {
             "emergency_event_id": event.id,
             "status": event.status,
             "current_escalation_level": event.current_escalation_level,
+            "provider_mode": getattr(provider, "provider_name", "MOCK"),
+            "real_sms_enabled": not getattr(provider, "is_mock", True),
             "total_dispatches": len(dispatches),
             "dispatches": [d.to_dict() for d in dispatches]
         }
@@ -280,19 +286,38 @@ class EmergencyService:
 
         provider = get_alert_provider()
         user_name = user.full_name or "Traveler"
-        loc_str = ""
+        
+        # Real GPS Coordinates formatting with Google Maps link (never fabricated)
         if event.latitude is not None and event.longitude is not None:
-            loc_str = f" Location: {event.latitude:.5f}, {event.longitude:.5f} ({event.location_address})."
+            maps_link = f"https://maps.google.com/?q={event.latitude:.5f},{event.longitude:.5f}"
+            loc_text = f"Last known location: {maps_link}"
+            if event.location_address:
+                loc_text += f" ({event.location_address})"
+        else:
+            maps_link = "Unavailable"
+            loc_text = "Last known location: Location coordinates unavailable"
 
+        time_str = event.trigger_timestamp.strftime("%Y-%m-%d %H:%M:%S UTC") if event.trigger_timestamp else "Recent"
+        user_contact = user.phone_number or "the traveler"
+
+        # Standardized emergency message
         sos_msg = (
-            f"JOURNEX EMERGENCY ALERT [Level {target_level}]: {user_name} has triggered an SOS alert!{loc_str} "
-            f"Please check in immediately or call {user.phone_number}."
+            f"JOURNEX EMERGENCY ALERT: An SOS ({event.trigger_type}) has been triggered by {user_name}. "
+            f"{loc_text}. Time: {time_str}. Please contact the user immediately at {user_contact}."
         )
+
+        template_vars = {
+            "name": user_name,
+            "trigger_type": event.trigger_type,
+            "location_url": maps_link,
+            "time": time_str,
+            "user_phone": user_contact
+        }
 
         now_utc = datetime.now(timezone.utc)
 
         for contact in target_contacts:
-            # Check if this contact was already dispatched at this level
+            # Check if this contact was already dispatched at this level (duplicate prevention)
             existing_dispatch = EmergencyAlertDispatch.query.filter_by(
                 emergency_event_id=event.id,
                 contact_id=contact.id,
@@ -301,7 +326,37 @@ class EmergencyService:
             if existing_dispatch:
                 continue
 
-            dispatch_res = provider.send_sms(contact.phone_number, sos_msg)
+            # Validate recipient phone number format (at least 10 digits)
+            raw_phone = contact.phone_number or ""
+            digits_only = [ch for ch in raw_phone if ch.isdigit()]
+            if len(digits_only) < 10:
+                logger.warning(
+                    "[EmergencyService] Contact phone format invalid: %s (contact_id=%s)",
+                    raw_phone, contact.id
+                )
+                dispatch = EmergencyAlertDispatch(
+                    emergency_event_id=event.id,
+                    contact_id=contact.id,
+                    contact_name=contact.contact_name,
+                    contact_phone=raw_phone,
+                    escalation_level=target_level,
+                    channel="SMS",
+                    status="DELIVERY_FAILED",
+                    provider_message_id=None,
+                    message_content=sos_msg,
+                    error_message="Invalid recipient phone number format.",
+                    sent_at=None,
+                    delivered_at=None
+                )
+                db.session.add(dispatch)
+                continue
+
+            # Dispatch via configured provider with timeout protection
+            dispatch_res = provider.send_sms(contact.phone_number, sos_msg, template_vars)
+
+            # Map status - never record sent_at / delivered_at as cellular delivery for MOCK
+            final_status = dispatch_res.get("status", "FAILED")
+            is_mock = bool(dispatch_res.get("is_mock", False))
 
             dispatch = EmergencyAlertDispatch(
                 emergency_event_id=event.id,
@@ -310,11 +365,105 @@ class EmergencyService:
                 contact_phone=contact.phone_number,
                 escalation_level=target_level,
                 channel="SMS",
-                status=dispatch_res["status"],
+                status=final_status,
                 provider_message_id=dispatch_res.get("provider_message_id"),
                 message_content=sos_msg,
                 error_message=dispatch_res.get("error"),
-                sent_at=now_utc if dispatch_res["status"] in ("SENT", "DELIVERED") else None,
-                delivered_at=now_utc if dispatch_res["status"] == "DELIVERED" else None
+                sent_at=now_utc if (not is_mock and final_status in ("SENT", "DELIVERED", "DELIVERY_CONFIRMED", "DELIVERY_ATTEMPTED")) else None,
+                delivered_at=now_utc if (not is_mock and final_status in ("DELIVERED", "DELIVERY_CONFIRMED")) else None
             )
             db.session.add(dispatch)
+
+    @staticmethod
+    def process_delivery_webhook(payload: dict, secret_token: str | None = None) -> dict:
+        """
+        Process delivery receipts from MSG91 or external carrier webhooks.
+        Validates webhook authorization and performs idempotent state updates.
+        """
+        import hmac
+        import os
+        expected_secret = os.getenv("MSG91_WEBHOOK_SECRET", "").strip()
+        if not expected_secret:
+            logger.error("[EmergencyService] Webhook rejected: MSG91_WEBHOOK_SECRET is not configured.")
+            raise ForbiddenException("Webhook authentication is not configured.")
+        if not secret_token or not hmac.compare_digest(str(secret_token), expected_secret):
+            raise ForbiddenException("Invalid webhook authentication token.")
+
+        request_id = payload.get("request_id") or payload.get("requestId") or payload.get("message_id")
+        if not request_id:
+            raise BadRequestException("Missing provider message identifier in webhook payload.")
+
+        status_str = str(payload.get("status", "")).strip().lower()
+        now_utc = datetime.now(timezone.utc)
+
+        dispatch = EmergencyAlertDispatch.query.filter_by(provider_message_id=str(request_id)).first()
+        if not dispatch:
+            logger.warning("[EmergencyService] Webhook received for unknown message ID: %s", request_id)
+            return {"updated": False, "reason": "Message ID not found."}
+
+        # Idempotency check: if already confirmed, do not update timestamps
+        if dispatch.status == "DELIVERY_CONFIRMED" and status_str in ("delivered", "success"):
+            return {"updated": False, "reason": "Already confirmed delivered (idempotent)."}
+
+        if status_str in ("delivered", "success"):
+            dispatch.status = "DELIVERY_CONFIRMED"
+            dispatch.delivered_at = now_utc
+            dispatch.error_message = None
+        elif status_str in ("failed", "rejected", "undelivered", "expired"):
+            dispatch.status = "DELIVERY_FAILED"
+            dispatch.error_message = payload.get("reason") or f"Gateway status: {status_str}"
+
+        db.session.commit()
+        logger.info("[EmergencyService] Webhook updated dispatch %d to %s", dispatch.id, dispatch.status)
+        return {"updated": True, "dispatch_id": dispatch.id, "status": dispatch.status}
+
+    @staticmethod
+    def retry_failed_dispatches(event_id: int, user_id: int) -> dict:
+        """
+        Retry alert dispatches for contacts whose previous delivery failed.
+        Enforces max_retries and prevents duplicate dispatch on active or already delivered alerts.
+        """
+        event = EmergencyEvent.query.filter_by(id=event_id).first()
+        if not event:
+            raise NotFoundException("Emergency event not found.")
+
+        if event.user_id != user_id:
+            raise ForbiddenException("You do not have permission to retry dispatches for this event.")
+
+        if event.status != "ACTIVE":
+            raise ConflictException(f"Cannot retry dispatches on an event with status '{event.status}'.")
+
+        failed_dispatches = EmergencyAlertDispatch.query.filter(
+            EmergencyAlertDispatch.emergency_event_id == event.id,
+            EmergencyAlertDispatch.status.in_(["FAILED", "DELIVERY_FAILED"])
+        ).all()
+
+        if not failed_dispatches:
+            return {"retried_count": 0, "message": "No failed dispatches eligible for retry."}
+
+        provider = get_alert_provider()
+        now_utc = datetime.now(timezone.utc)
+        retried = 0
+
+        for d in failed_dispatches:
+            if d.retry_count >= d.max_retries:
+                logger.warning("[EmergencyService] Dispatch %d has reached max retries (%d)", d.id, d.max_retries)
+                continue
+
+            d.retry_count += 1
+            dispatch_res = provider.send_sms(d.contact_phone, d.message_content)
+            final_status = dispatch_res.get("status", "FAILED")
+            is_mock = bool(dispatch_res.get("is_mock", False))
+
+            d.status = final_status
+            d.provider_message_id = dispatch_res.get("provider_message_id")
+            d.error_message = dispatch_res.get("error")
+            if not is_mock and final_status in ("SENT", "DELIVERED", "DELIVERY_CONFIRMED", "DELIVERY_ATTEMPTED"):
+                d.sent_at = now_utc
+            if not is_mock and final_status in ("DELIVERED", "DELIVERY_CONFIRMED"):
+                d.delivered_at = now_utc
+
+            retried += 1
+
+        db.session.commit()
+        return {"retried_count": retried, "event_id": event.id}

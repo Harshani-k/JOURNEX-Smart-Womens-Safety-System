@@ -1,8 +1,35 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("kotlin-kapt")
 }
+
+// Load optional externalized release signing properties from local.properties (gitignored) or env vars.
+val localProperties = Properties().apply {
+    val localPropsFile = rootProject.file("local.properties")
+    if (localPropsFile.exists()) {
+        localPropsFile.inputStream().use { load(it) }
+    }
+}
+fun secretProperty(name: String): String? =
+    (localProperties.getProperty(name) ?: System.getenv(name))?.trim()?.takeIf { it.isNotEmpty() }
+
+val releaseStoreFilePath = secretProperty("RELEASE_STORE_FILE")
+val releaseStorePassword = secretProperty("RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = secretProperty("RELEASE_KEY_ALIAS")
+val releaseKeyPassword = secretProperty("RELEASE_KEY_PASSWORD")
+// Optional secondary geocoding provider key (never hardcoded or committed to source control).
+val googleGeocodingApiKey = secretProperty("GOOGLE_GEOCODING_API_KEY") ?: ""
+val escapedGoogleGeocodingApiKey = googleGeocodingApiKey
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+val hasReleaseSigning = !releaseStoreFilePath.isNullOrBlank() &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank() &&
+    file(releaseStoreFilePath).exists()
 
 android {
     namespace = "com.journex.safety"
@@ -16,14 +43,38 @@ android {
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "GOOGLE_GEOCODING_API_KEY", "\"$escapedGoogleGeocodingApiKey\"")
         vectorDrawables {
             useSupportLibrary = true
         }
     }
 
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseStoreFilePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            val devUrl = project.findProperty("devApiUrl") as? String ?: "http://127.0.0.1:5000/"
+            buildConfigField("String", "BASE_URL", "\"$devUrl\"")
+            buildConfigField("Boolean", "IS_PRODUCTION", "false")
+        }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            val prodUrl = project.findProperty("prodApiUrl") as? String ?: "https://api.journex.org/"
+            buildConfigField("String", "BASE_URL", "\"$prodUrl\"")
+            buildConfigField("Boolean", "IS_PRODUCTION", "true")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -42,6 +93,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     composeOptions {
@@ -83,6 +135,9 @@ dependencies {
 
     // Play Services Location (Real GPS tracking)
     implementation("com.google.android.gms:play-services-location:21.2.0")
+
+    // OpenStreetMap tile rendering (no API key or billing account required)
+    implementation("org.osmdroid:osmdroid-android:6.1.20")
 
     // Retrofit & Networking
     implementation("com.squareup.retrofit2:retrofit:2.11.0")

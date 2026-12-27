@@ -35,8 +35,8 @@ android/**/captures/
 android/**/local.properties
 android/**/.cxx/
 android/**/generated/
-android/**/debug/
-android/**/release/
+android/**/build/**/debug/
+android/**/build/**/release/
 
 # Android Keystores & Signing
 *.jks
@@ -110,4 +110,14 @@ ml/data/processed/*.csv
 
 # Temporary Scratch Files
 scratch/
+
+# Local Backups, Exports, Archives, Review Materials & Logs
+JOURNEX_BACKUP/
+JOURNEX_EXPORT/
+JOURNEX_UPDATE/
+review1_material/
+review1_assets/
+*.zip
+logcat_*.txt
+~$*
 

@@ -124,8 +124,17 @@ class SafetyEventRepository(
             val body = resp.body()
             if (resp.isSuccessful && body?.data?.activeEvents != null) {
                 val dtos = body.data!!.activeEvents
+                val existingLocal = safetyEventDao.getPendingSyncEvents() +
+                    (safetyEventDao.getActiveEvent(journeyId)?.let { listOf(it) } ?: emptyList())
+                val existingServerIds = existingLocal.mapNotNull { it.serverEventId }.toSet()
+
                 val resultList = mutableListOf<SafetyEventEntity>()
                 for (dto in dtos) {
+                    if (dto.id in existingServerIds) {
+                        val match = existingLocal.first { it.serverEventId == dto.id }
+                        resultList.add(match)
+                        continue
+                    }
                     val entity = SafetyEventEntity(
                         serverEventId = dto.id,
                         journeyId = dto.journeyId,

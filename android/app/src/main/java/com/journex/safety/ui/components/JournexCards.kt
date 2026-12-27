@@ -1,6 +1,5 @@
 package com.journex.safety.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -17,17 +17,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -36,20 +30,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.journex.safety.ui.theme.GuardianTeal
 import com.journex.safety.ui.theme.GuardianTealContainer
-import com.journex.safety.ui.theme.LavenderBorder
 import com.journex.safety.ui.theme.LavenderPrimary
 import com.journex.safety.ui.theme.LavenderSurface
 import com.journex.safety.ui.theme.PurpleDark
 import com.journex.safety.ui.theme.PurplePrimary
-import com.journex.safety.ui.theme.WarningAmber
 
 /**
- * Priority 1: Journey Status Hero Card
- * Clearly displays current journey state (Idle vs Active) and provides direct action.
+ * Professional Journey Status Hero Card.
+ * Clean, readable layout adhering to ChatGPT-grade mobile design benchmarks.
  */
 @Composable
 fun JourneyStatusCard(
@@ -60,143 +53,112 @@ fun JourneyStatusCard(
     onViewActiveJourneyClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isJourneyActive) LavenderSurface else MaterialTheme.colorScheme.surface
-        ),
-        border = CardDefaults.outlinedCardBorder().copy(
-            brush = androidx.compose.ui.graphics.SolidColor(LavenderBorder)
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    AppCard(
+        modifier = modifier,
+        containerColor = if (isJourneyActive) LavenderSurface.copy(alpha = 0.6f) else MaterialTheme.colorScheme.surface,
+        internalPadding = AppDimens.CardInternalPadding
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp)
+        // Status Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Header: Status indicator
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(if (isJourneyActive) GuardianTeal else Color(0xFF9E9E9E))
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (isJourneyActive) "JOURNEY ACTIVE" else "NO ACTIVE JOURNEY",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (isJourneyActive) GuardianTeal else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                    )
-                }
-
-                Surface(
-                    color = if (isJourneyActive) GuardianTealContainer else LavenderPrimary.copy(alpha = 0.5f),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        text = if (isJourneyActive) "Protected" else "Standby",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isJourneyActive) GuardianTeal else PurpleDark,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(if (isJourneyActive) GuardianTeal else Color(0xFF9E9E9E))
+                )
+                Text(
+                    text = if (isJourneyActive) "JOURNEY ACTIVE" else "NO ACTIVE JOURNEY",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 12.5.sp,
+                        letterSpacing = 0.5.sp
+                    ),
+                    color = if (isJourneyActive) GuardianTeal else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Bold
+                )
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            StatusBadge(
+                text = if (isJourneyActive) "Protected" else "Standby",
+                containerColor = if (isJourneyActive) GuardianTealContainer else LavenderPrimary.copy(alpha = 0.5f),
+                contentColor = if (isJourneyActive) GuardianTeal else PurpleDark
+            )
+        }
 
-            if (isJourneyActive) {
-                Text(
-                    text = destinationName ?: "Destination Set",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (isJourneyActive) {
+            Text(
+                text = destinationName ?: "Destination Set",
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.LocationOn,
+                    contentDescription = null,
+                    tint = PurplePrimary,
+                    modifier = Modifier.size(18.dp)
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.LocationOn,
-                        contentDescription = "Destination",
-                        tint = PurplePrimary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Expected Arrival: ${etaText ?: "Calculating..."}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Button(
-                    onClick = onViewActiveJourneyClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PurplePrimary)
-                ) {
-                    Icon(imageVector = Icons.Default.Visibility, contentDescription = "View Active")
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "View Live Tracking & Check-In",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                }
-            } else {
                 Text(
-                    text = "Ready for Your Next Trip?",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Configure destination and expected arrival time. JOURNEX will monitor your route and manage safety check-ins.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "Expected Arrival: ${etaText ?: "Calculating..."}",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                Button(
-                    onClick = onStartJourneyClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PurplePrimary)
-                ) {
-                    Icon(imageVector = Icons.Default.PlayArrow, contentDescription = "Start Journey")
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Start Journey",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                }
             }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            PrimaryButton(
+                text = "View Live Tracking & Check-In",
+                icon = Icons.Default.Visibility,
+                onClick = onViewActiveJourneyClick
+            )
+        } else {
+            Text(
+                text = "Ready for Your Next Trip?",
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Set your destination and ETA. JOURNEX monitors your route with autonomous check-ins.",
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            PrimaryButton(
+                text = "Start Journey",
+                icon = Icons.Default.PlayArrow,
+                onClick = onStartJourneyClick
+            )
         }
     }
 }
 
 /**
- * Reusable Priority Action Card for Trusted Contacts, Safe Places, Journal, etc.
+ * Priority Action Card for Trusted Contacts, Safe Places, Journal, etc.
+ * Fixed horizontal layout: leading icon, title & subtitle, horizontal badge, and navigation arrow.
+ * Strict minimum 48dp touch target and non-wrapping horizontal badge.
  */
 @Composable
 fun PriorityActionCard(
@@ -209,28 +171,19 @@ fun PriorityActionCard(
     modifier: Modifier = Modifier,
     badgeText: String? = null
 ) {
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        border = CardDefaults.outlinedCardBorder().copy(
-            brush = androidx.compose.ui.graphics.SolidColor(LavenderBorder.copy(alpha = 0.6f))
-        )
+    AppCard(
+        modifier = modifier.defaultMinSize(minHeight = AppDimens.MinTouchTarget),
+        onClick = onClick,
+        internalPadding = 14.dp
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // Left Icon Container (42dp)
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(42.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(iconContainerColor),
                 contentAlignment = Alignment.Center
@@ -239,51 +192,52 @@ fun PriorityActionCard(
                     imageVector = icon,
                     contentDescription = title,
                     tint = iconTint,
-                    modifier = Modifier.size(26.dp)
+                    modifier = Modifier.size(AppDimens.PrimaryIconSize)
                 )
             }
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(14.dp))
 
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    badgeText?.let { badge ->
-                        Surface(
-                            color = LavenderSurface,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = badge,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = PurpleDark,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
+            // Center Text Content
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+
+            // Right Badge and Navigation Arrow
+            if (badgeText != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                StatusBadge(
+                    text = badgeText,
+                    containerColor = LavenderSurface,
+                    contentColor = PurpleDark
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
 
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                 contentDescription = "Open $title",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(18.dp)
             )
         }
     }

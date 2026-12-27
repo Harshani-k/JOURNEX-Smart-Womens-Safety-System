@@ -3,14 +3,16 @@ from datetime import datetime, timezone, timedelta
 from app.models.safety_event import SafetyEvent
 from app.models.journey import Journey
 from app.models.journey_location import JourneyLocation
+from app.models.emergency_event import EmergencyEvent
 from app.services.deviation_service import DeviationService, haversine_distance, point_to_segment_distance
 
 def _auth_headers(client, email_suffix="p6"):
+    phone_digits = f"{abs(hash(email_suffix)) % 100000000:08d}"
     reg_payload = {
         "full_name": "Route Deviation Traveler",
         "email": f"deviation_{email_suffix}_{int(datetime.now().timestamp())}@journex.org",
         "password": "SecurePassword123!",
-        "phone_number": "+91 98840 99887"
+        "phone_number": f"+9198{phone_digits}"
     }
     reg_resp = client.post("/api/v1/auth/register", json=reg_payload)
     token = reg_resp.get_json()["data"]["tokens"]["access_token"]
@@ -101,8 +103,8 @@ def test_poor_gps_accuracy_ignored(client):
     events_resp = client.get(f"/api/v1/journeys/{journey_id}/safety-events", headers=headers)
     assert len(events_resp.get_json()["data"]["safety_events"]) == 0
 
-def test_single_deviated_fix_treated_as_noise(client):
-    """A single deviated fix should be ignored as temporary GPS noise."""
+def test_single_accurate_deviated_fix_triggers_event(client):
+    """One accurate GPS fix beyond the corridor must trigger a deviation event."""
     headers = _auth_headers(client, "noise")
     journey_id = _create_active_journey(client, headers)
 
@@ -122,15 +124,26 @@ def test_single_deviated_fix_treated_as_noise(client):
     client.post(f"/api/v1/journeys/{journey_id}/locations", json=loc_payload, headers=headers)
 
     events_resp = client.get(f"/api/v1/journeys/{journey_id}/safety-events", headers=headers)
-    assert len(events_resp.get_json()["data"]["safety_events"]) == 0
+    events = events_resp.get_json()["data"]["safety_events"]
+    assert len(events) == 1
+    assert events[0]["event_type"] == "ROUTE_DEVIATION"
+    assert events[0]["consecutive_count"] == 1
+
+    with client.application.app_context():
+        emergency = EmergencyEvent.query.filter_by(
+            journey_id=journey_id,
+            trigger_type="ROUTE_DEVIATION_ESCALATION",
+        ).first()
+        assert emergency is not None
+        assert emergency.current_escalation_level == 1
 
 def test_multiple_consecutive_deviations_trigger_event(client):
-    """3 consecutive deviated fixes should reliably trigger a ROUTE_DEVIATION event."""
+    """A batch containing deviated fixes creates one ROUTE_DEVIATION event."""
     headers = _auth_headers(client, "consec_dev")
     journey_id = _create_active_journey(client, headers)
 
     now = datetime.now(timezone.utc)
-    # 3 consecutive fixes deviated ~550m east from corridor
+    # Three accurate off-corridor fixes are all evaluated; only one event is created.
     loc_payload = {
         "locations": [
             {
@@ -166,7 +179,7 @@ def test_multiple_consecutive_deviations_trigger_event(client):
     assert event["event_type"] == "ROUTE_DEVIATION"
     assert event["status"] == "ACTIVE"
     assert event["deviation_distance"] > 300.0
-    assert event["consecutive_count"] >= 3
+    assert event["consecutive_count"] == 1
 
 def test_duplicate_event_prevention(client):
     """Subsequent deviated fixes should update the existing ACTIVE event, not duplicate."""
@@ -174,7 +187,7 @@ def test_duplicate_event_prevention(client):
     journey_id = _create_active_journey(client, headers)
 
     now = datetime.now(timezone.utc)
-    # First batch of 3 deviated fixes
+    # First batch contains multiple deviated fixes
     batch1 = {
         "locations": [
             {"latitude": 11.0040, "longitude": 77.0050, "accuracy": 10.0, "speed": 5.0, "recorded_at": (now - timedelta(seconds=40)).isoformat()},
@@ -196,7 +209,7 @@ def test_duplicate_event_prevention(client):
     active_events = active_resp.get_json()["data"]["active_events"]
     # Still exactly ONE active route deviation event
     assert len(active_events) == 1
-    assert active_events[0]["consecutive_count"] >= 3
+    assert active_events[0]["consecutive_count"] == 1
 
 def test_unexpected_stop_detection(client):
     """Vehicle stationary for >= 10 mins with displacement < 25m triggers UNEXPECTED_STOP."""
@@ -248,11 +261,9 @@ def test_safety_event_acknowledge_and_resolve_lifecycle(client):
     journey_id = _create_active_journey(client, headers)
 
     now = datetime.now(timezone.utc)
-    # Trigger deviation
+    # A single accurate off-corridor fix is enough to trigger deviation.
     batch = {
         "locations": [
-            {"latitude": 11.0040, "longitude": 77.0050, "accuracy": 10.0, "speed": 5.0, "recorded_at": (now - timedelta(seconds=30)).isoformat()},
-            {"latitude": 11.0050, "longitude": 77.0050, "accuracy": 10.0, "speed": 5.0, "recorded_at": (now - timedelta(seconds=15)).isoformat()},
             {"latitude": 11.0060, "longitude": 77.0050, "accuracy": 10.0, "speed": 5.0, "recorded_at": now.isoformat()}
         ]
     }
@@ -304,3 +315,180 @@ def test_safety_events_user_isolation(client):
     # User 2 tries to acknowledge
     ack_resp = client.post(f"/api/v1/journeys/{journey1_id}/safety-events/1/acknowledge", headers=headers2)
     assert ack_resp.status_code == 404
+
+
+def test_accuracy_boundary_and_invalid_accuracy_filtered(client):
+    """Accuracy == 50m triggers; 0m, negative, NaN, and >50m are filtered out."""
+    headers = _auth_headers(client, "acc_bounds")
+    journey_id = _create_active_journey(client, headers)
+    now = datetime.now(timezone.utc)
+
+    with client.application.app_context():
+        journey = Journey.query.get(journey_id)
+        assert DeviationService.check_route_deviation(
+            journey, {"latitude": 11.0050, "longitude": 77.0050, "accuracy": 0.0, "recorded_at": now}
+        ) is None
+        assert DeviationService.check_route_deviation(
+            journey, {"latitude": 11.0050, "longitude": 77.0050, "accuracy": -10.0, "recorded_at": now}
+        ) is None
+        assert DeviationService.check_route_deviation(
+            journey, {"latitude": 11.0050, "longitude": 77.0050, "accuracy": float("nan"), "recorded_at": now}
+        ) is None
+        assert DeviationService.check_route_deviation(
+            journey, {"latitude": 11.0050, "longitude": 77.0050, "accuracy": 50.1, "recorded_at": now}
+        ) is None
+
+        # Exactly 50.0m is valid and triggers on one fix
+        ev = DeviationService.check_route_deviation(
+            journey, {"latitude": 11.0050, "longitude": 77.0050, "accuracy": 50.0, "recorded_at": now}
+        )
+        assert ev is not None
+        assert ev.event_type == "ROUTE_DEVIATION"
+        assert ev.consecutive_count == 1
+
+
+def test_missing_invalid_and_stale_coordinates_ignored(client):
+    """Missing, out-of-range, non-finite, or stale GPS fixes must not trigger deviation."""
+    headers = _auth_headers(client, "stale_invalid")
+    journey_id = _create_active_journey(client, headers)
+    now = datetime.now(timezone.utc)
+
+    with client.application.app_context():
+        journey = Journey.query.get(journey_id)
+        # Missing lat/lon
+        assert DeviationService.check_route_deviation(
+            journey, {"accuracy": 10.0, "recorded_at": now}
+        ) is None
+        # Out-of-range lat/lon
+        assert DeviationService.check_route_deviation(
+            journey, {"latitude": 99.0, "longitude": 77.0050, "accuracy": 10.0, "recorded_at": now}
+        ) is None
+        assert DeviationService.check_route_deviation(
+            journey, {"latitude": 11.0050, "longitude": 200.0, "accuracy": 10.0, "recorded_at": now}
+        ) is None
+        # NaN coordinate
+        assert DeviationService.check_route_deviation(
+            journey, {"latitude": float("nan"), "longitude": 77.0050, "accuracy": 10.0, "recorded_at": now}
+        ) is None
+        # Stale fix (>15 minutes old)
+        assert DeviationService.check_route_deviation(
+            journey, {"latitude": 11.0050, "longitude": 77.0050, "accuracy": 10.0, "recorded_at": now - timedelta(minutes=20)},
+            reference_time=now
+        ) is None
+        # Future fix (>60 seconds ahead)
+        assert DeviationService.check_route_deviation(
+            journey, {"latitude": 11.0050, "longitude": 77.0050, "accuracy": 10.0, "recorded_at": now + timedelta(minutes=5)},
+            reference_time=now
+        ) is None
+
+        # Journey missing destination coordinates
+        journey.destination_latitude = None
+        assert DeviationService.check_route_deviation(
+            journey, {"latitude": 11.0050, "longitude": 77.0050, "accuracy": 10.0, "recorded_at": now}
+        ) is None
+
+
+def test_within_corridor_boundary_does_not_trigger(client):
+    """Valid fix inside the 300m corridor (~220m off center) does not trigger deviation."""
+    headers = _auth_headers(client, "within_corridor")
+    journey_id = _create_active_journey(client, headers)
+    now = datetime.now(timezone.utc)
+
+    # 0.002 deg east at lat 11 is ~218m (< 300m)
+    loc_payload = {
+        "locations": [
+            {
+                "latitude": 11.0050,
+                "longitude": 77.0020,
+                "accuracy": 10.0,
+                "speed": 4.0,
+                "recorded_at": now.isoformat()
+            }
+        ]
+    }
+    resp = client.post(f"/api/v1/journeys/{journey_id}/locations", json=loc_payload, headers=headers)
+    assert resp.status_code == 201
+    events_resp = client.get(f"/api/v1/journeys/{journey_id}/safety-events", headers=headers)
+    assert len(events_resp.get_json()["data"]["safety_events"]) == 0
+
+
+def test_repeated_deviation_creates_single_emergency_alert(client):
+    """Repeated deviated fixes (including duplicates) must not create repeated EmergencyEvents."""
+    headers = _auth_headers(client, "single_alert")
+    journey_id = _create_active_journey(client, headers)
+    now = datetime.now(timezone.utc)
+
+    ts1 = (now - timedelta(seconds=30)).isoformat()
+    client.post(f"/api/v1/journeys/{journey_id}/locations", json={
+        "locations": [{"latitude": 11.0050, "longitude": 77.0050, "accuracy": 10.0, "speed": 5.0, "recorded_at": ts1}]
+    }, headers=headers)
+    # Duplicate timestamp + new deviated fix
+    client.post(f"/api/v1/journeys/{journey_id}/locations", json={
+        "locations": [
+            {"latitude": 11.0050, "longitude": 77.0050, "accuracy": 10.0, "speed": 5.0, "recorded_at": ts1},
+            {"latitude": 11.0060, "longitude": 77.0055, "accuracy": 12.0, "speed": 5.0, "recorded_at": now.isoformat()}
+        ]
+    }, headers=headers)
+
+    with client.application.app_context():
+        safety_events = SafetyEvent.query.filter_by(journey_id=journey_id, event_type="ROUTE_DEVIATION").all()
+        emergencies = EmergencyEvent.query.filter_by(journey_id=journey_id, trigger_type="ROUTE_DEVIATION_ESCALATION").all()
+        assert len(safety_events) == 1
+        assert len(emergencies) == 1
+
+
+def test_recovery_after_returning_to_corridor(client):
+    """Valid GPS fix returning within 300m corridor auto-resolves the active deviation event."""
+    headers = _auth_headers(client, "recovery")
+    journey_id = _create_active_journey(client, headers)
+    now = datetime.now(timezone.utc)
+
+    # 1. Trigger deviation (550m east)
+    client.post(f"/api/v1/journeys/{journey_id}/locations", json={
+        "locations": [{"latitude": 11.0050, "longitude": 77.0050, "accuracy": 10.0, "speed": 5.0, "recorded_at": (now - timedelta(seconds=30)).isoformat()}]
+    }, headers=headers)
+    active_before = client.get(f"/api/v1/journeys/{journey_id}/safety-events/active", headers=headers).get_json()["data"]["active_events"]
+    assert len(active_before) == 1
+
+    # 2. Return to corridor (on-line fix with good accuracy)
+    client.post(f"/api/v1/journeys/{journey_id}/locations", json={
+        "locations": [{"latitude": 11.0060, "longitude": 77.0000, "accuracy": 10.0, "speed": 5.0, "recorded_at": (now - timedelta(seconds=10)).isoformat()}]
+    }, headers=headers)
+
+    active_after = client.get(f"/api/v1/journeys/{journey_id}/safety-events/active", headers=headers).get_json()["data"]["active_events"]
+    assert len(active_after) == 0
+
+    all_events = client.get(f"/api/v1/journeys/{journey_id}/safety-events", headers=headers).get_json()["data"]["safety_events"]
+    assert len(all_events) == 1
+    assert all_events[0]["status"] == "RESOLVED"
+    assert "returned" in all_events[0]["resolution_notes"].lower()
+
+    # 3. Genuine subsequent deviation creates a new ACTIVE event
+    client.post(f"/api/v1/journeys/{journey_id}/locations", json={
+        "locations": [{"latitude": 11.0070, "longitude": 77.0060, "accuracy": 10.0, "speed": 5.0, "recorded_at": now.isoformat()}]
+    }, headers=headers)
+    active_again = client.get(f"/api/v1/journeys/{journey_id}/safety-events/active", headers=headers).get_json()["data"]["active_events"]
+    assert len(active_again) == 1
+    assert active_again[0]["id"] != all_events[0]["id"]
+
+
+def test_acknowledged_deviation_does_not_duplicate_on_next_fix(client):
+    """An acknowledged deviation should not spawn duplicate ACTIVE events on subsequent fixes."""
+    headers = _auth_headers(client, "ack_dedup")
+    journey_id = _create_active_journey(client, headers)
+    now = datetime.now(timezone.utc)
+
+    client.post(f"/api/v1/journeys/{journey_id}/locations", json={
+        "locations": [{"latitude": 11.0050, "longitude": 77.0050, "accuracy": 10.0, "speed": 5.0, "recorded_at": (now - timedelta(seconds=20)).isoformat()}]
+    }, headers=headers)
+    ev_id = client.get(f"/api/v1/journeys/{journey_id}/safety-events/active", headers=headers).get_json()["data"]["active_events"][0]["id"]
+    ack = client.post(f"/api/v1/journeys/{journey_id}/safety-events/{ev_id}/acknowledge", headers=headers)
+    assert ack.status_code == 200
+
+    client.post(f"/api/v1/journeys/{journey_id}/locations", json={
+        "locations": [{"latitude": 11.0060, "longitude": 77.0055, "accuracy": 10.0, "speed": 5.0, "recorded_at": now.isoformat()}]
+    }, headers=headers)
+
+    all_events = client.get(f"/api/v1/journeys/{journey_id}/safety-events", headers=headers).get_json()["data"]["safety_events"]
+    assert len(all_events) == 1
+    assert all_events[0]["status"] == "ACKNOWLEDGED"

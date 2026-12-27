@@ -2,55 +2,54 @@ package com.journex.safety
 
 import android.app.Application
 import com.journex.safety.data.local.JournexDatabase
-import com.journex.safety.data.local.entity.ContactEntity
-import com.journex.safety.data.local.entity.SafetyProfileEntity
-import com.journex.safety.data.repository.JournexRepository
+import com.journex.safety.data.remote.RetrofitClient
+import com.journex.safety.data.repository.AuthRepository
 import com.journex.safety.data.repository.CheckInRepository
-import com.journex.safety.data.repository.SafetyEventRepository
-import com.journex.safety.data.repository.RiskAnalysisRepository
 import com.journex.safety.data.repository.EmergencyRepository
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import com.journex.safety.data.repository.JourneyRepository
+import com.journex.safety.data.repository.JournexRepository
+import com.journex.safety.data.repository.OsmGeocodingRepository
+import com.journex.safety.data.repository.ParentRepository
+import com.journex.safety.data.repository.RiskAnalysisRepository
+import com.journex.safety.data.repository.SafetyEventRepository
+import com.journex.safety.data.security.SessionManager
+import com.journex.safety.utils.PermissionUtils
+import org.osmdroid.config.Configuration
+import java.io.File
 
 class JournexApp : Application() {
 
     val database by lazy { JournexDatabase.getDatabase(this) }
-    val repository by lazy { JournexRepository(database) }
-    val checkInRepository by lazy { CheckInRepository(database) }
-    val safetyEventRepository by lazy { SafetyEventRepository(database) }
+    val sessionManager by lazy { SessionManager(this) }
+    val repository by lazy { JournexRepository(database, sessionManager) }
+    val checkInRepository by lazy { CheckInRepository(database) { sessionManager.getAccessToken() } }
+    val safetyEventRepository by lazy { SafetyEventRepository(database) { sessionManager.getAccessToken() } }
     val riskAnalysisRepository by lazy { RiskAnalysisRepository(database) }
     val emergencyRepository by lazy { EmergencyRepository(database) }
+    val journeyRepository by lazy {
+        JourneyRepository(
+            database = database,
+            sessionManager = sessionManager,
+            checkInRepository = checkInRepository,
+            safetyEventRepository = safetyEventRepository
+        )
+    }
+    val authRepository by lazy { AuthRepository(sessionManager, database = database) }
+    val parentRepository by lazy { ParentRepository(sessionManager) }
+    val osmGeocodingRepository by lazy {
+        OsmGeocodingRepository(
+            isNetworkAvailable = { PermissionUtils.isNetworkConnected(this) },
+            googleGeocodingApiKey = BuildConfig.GOOGLE_GEOCODING_API_KEY
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()
-        // Pre-populate default initial profile & emergency contacts if first launch
-        CoroutineScope(Dispatchers.IO).launch {
-            seedInitialDataIfEmpty()
-        }
-    }
-
-    private suspend fun seedInitialDataIfEmpty() {
-        val profile = database.safetyProfileDao().getProfile()
-        if (profile == null) {
-            database.safetyProfileDao().insertOrUpdate(
-                SafetyProfileEntity(
-                    id = 1,
-                    fullName = "Harshini S",
-                    bloodGroup = "O +ve",
-                    allergies = "None recorded",
-                    homeAddress = "Plot 42, Green Avenue, Chennai",
-                    emergencyNotes = "Student commuter. Please contact primary guardian immediately in emergencies."
-                )
-            )
-        }
-
-        database.contactDao().getContactsCountFlow().collect { count ->
-            if (count == 0) {
-                repository.addContact("Mother (Lakshmi)", "Parent", "+91 98765 43210", isPrimary = true)
-                repository.addContact("Father (Suresh)", "Parent", "+91 98765 43211", isPrimary = false)
-                repository.addContact("Priya (Hostel Warden)", "Guardian", "+91 98765 43212", isPrimary = false)
-            }
+        RetrofitClient.init(sessionManager)
+        Configuration.getInstance().apply {
+            userAgentValue = OsmGeocodingRepository.APP_USER_AGENT
+            osmdroidBasePath = File(cacheDir, "osmdroid")
+            osmdroidTileCache = File(cacheDir, "osmdroid/tiles")
         }
     }
 }

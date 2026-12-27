@@ -1,6 +1,7 @@
 import logging
 from flask import Blueprint, request
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from app.utils.decorators import role_required
 from app.services.journey_service import JourneyService
 from app.services.location_service import LocationService
 from app.services.checkin_service import CheckinService
@@ -8,6 +9,7 @@ from app.services.delay_service import JourneyDelayService
 from app.services.deviation_service import DeviationService
 from app.services.risk_service import evaluate_journey_risk, get_latest_risk_analysis, get_risk_analysis_history
 from app.services.emergency_service import EmergencyService
+from app.services.alert_provider import get_alert_provider
 from app.utils.validators import (
     validate_journey_payload,
     validate_cancellation_payload,
@@ -44,7 +46,7 @@ def _get_pagination_params():
     return page, per_page
 
 @journeys_bp.route("", methods=["POST"])
-@jwt_required()
+@role_required("USER")
 def create_journey():
     """Create a new journey in DRAFT status."""
     user_id = int(get_jwt_identity())
@@ -62,7 +64,7 @@ def create_journey():
     )
 
 @journeys_bp.route("", methods=["GET"])
-@jwt_required()
+@role_required("USER")
 def list_journeys():
     """List authenticated user's journeys with pagination and optional status filter."""
     user_id = int(get_jwt_identity())
@@ -83,7 +85,7 @@ def list_journeys():
     )
 
 @journeys_bp.route("/active", methods=["GET"])
-@jwt_required()
+@role_required("USER")
 def get_active_journey():
     """Retrieve the currently active journey for the authenticated user."""
     user_id = int(get_jwt_identity())
@@ -103,7 +105,7 @@ def get_active_journey():
     )
 
 @journeys_bp.route("/history", methods=["GET"])
-@jwt_required()
+@role_required("USER")
 def list_history():
     """Retrieve completed and cancelled journeys for history display."""
     user_id = int(get_jwt_identity())
@@ -118,7 +120,7 @@ def list_history():
     )
 
 @journeys_bp.route("/<int:journey_id>", methods=["GET"])
-@jwt_required()
+@role_required("USER")
 def get_journey(journey_id: int):
     """Retrieve a specific journey belonging to authenticated user."""
     user_id = int(get_jwt_identity())
@@ -131,7 +133,7 @@ def get_journey(journey_id: int):
     )
 
 @journeys_bp.route("/<int:journey_id>", methods=["PUT"])
-@jwt_required()
+@role_required("USER")
 def update_journey(journey_id: int):
     """Update details of a DRAFT journey."""
     user_id = int(get_jwt_identity())
@@ -149,7 +151,7 @@ def update_journey(journey_id: int):
     )
 
 @journeys_bp.route("/<int:journey_id>/start", methods=["POST"])
-@jwt_required()
+@role_required("USER")
 def start_journey(journey_id: int):
     """Start a DRAFT journey, transitioning it to ACTIVE."""
     user_id = int(get_jwt_identity())
@@ -162,7 +164,7 @@ def start_journey(journey_id: int):
     )
 
 @journeys_bp.route("/<int:journey_id>/complete", methods=["POST"])
-@jwt_required()
+@role_required("USER")
 def complete_journey(journey_id: int):
     """Complete an ACTIVE journey, setting arrival timestamp."""
     user_id = int(get_jwt_identity())
@@ -175,7 +177,7 @@ def complete_journey(journey_id: int):
     )
 
 @journeys_bp.route("/<int:journey_id>/cancel", methods=["POST"])
-@jwt_required()
+@role_required("USER")
 def cancel_journey(journey_id: int):
     """Cancel a DRAFT or ACTIVE journey."""
     user_id = int(get_jwt_identity())
@@ -193,7 +195,7 @@ def cancel_journey(journey_id: int):
     )
 
 @journeys_bp.route("/<int:journey_id>/locations", methods=["POST"])
-@jwt_required()
+@role_required("USER")
 def upload_locations(journey_id: int):
     """Upload single or batch of GPS location fixes for an ACTIVE journey."""
     user_id = int(get_jwt_identity())
@@ -211,7 +213,7 @@ def upload_locations(journey_id: int):
     )
 
 @journeys_bp.route("/<int:journey_id>/locations", methods=["GET"])
-@jwt_required()
+@role_required("USER")
 def get_locations_history(journey_id: int):
     """Retrieve paginated location history for an authenticated user's journey."""
     user_id = int(get_jwt_identity())
@@ -231,7 +233,7 @@ def get_locations_history(journey_id: int):
     )
 
 @journeys_bp.route("/<int:journey_id>/locations/latest", methods=["GET"])
-@jwt_required()
+@role_required("USER")
 def get_latest_location(journey_id: int):
     """Retrieve the latest valid GPS fix for an authenticated user's journey."""
     user_id = int(get_jwt_identity())
@@ -245,7 +247,7 @@ def get_latest_location(journey_id: int):
     )
 
 @journeys_bp.route("/<int:journey_id>/checkins", methods=["POST"])
-@jwt_required()
+@role_required("USER")
 def create_or_schedule_checkin(journey_id: int):
     """Create or schedule an adaptive check-in for an ACTIVE journey."""
     user_id = int(get_jwt_identity())
@@ -263,7 +265,7 @@ def create_or_schedule_checkin(journey_id: int):
     )
 
 @journeys_bp.route("/<int:journey_id>/checkins", methods=["GET"])
-@jwt_required()
+@role_required("USER")
 def list_journey_checkins(journey_id: int):
     """Retrieve paginated check-in history for an authenticated user's journey."""
     user_id = int(get_jwt_identity())
@@ -283,7 +285,7 @@ def list_journey_checkins(journey_id: int):
     )
 
 @journeys_bp.route("/<int:journey_id>/checkins/pending", methods=["GET"])
-@jwt_required()
+@role_required("USER")
 def get_pending_checkin(journey_id: int):
     """Retrieve the current pending safety check-in for an active journey."""
     user_id = int(get_jwt_identity())
@@ -297,7 +299,7 @@ def get_pending_checkin(journey_id: int):
     )
 
 @journeys_bp.route("/<int:journey_id>/delay", methods=["GET"])
-@jwt_required()
+@role_required("USER")
 def get_journey_delay_status(journey_id: int):
     """Retrieve delay status and statistics for a specific journey."""
     user_id = int(get_jwt_identity())
@@ -310,10 +312,11 @@ def get_journey_delay_status(journey_id: int):
     )
 
 @journeys_bp.route("/detect-delayed", methods=["POST"])
-@jwt_required()
+@role_required("USER")
 def detect_delayed():
-    """Trigger journey delay detection sweep across all ACTIVE journeys."""
-    count = JourneyDelayService.detect_delayed_journeys()
+    """Trigger journey delay detection sweep for the authenticated user's ACTIVE journeys."""
+    user_id = int(get_jwt_identity())
+    count = JourneyDelayService.detect_delayed_journeys(user_id=user_id)
     return api_response(
         data={"delayed_count": count},
         message=f"Journey delay detection sweep complete. {count} active journey(s) flagged as delayed.",
@@ -322,7 +325,7 @@ def detect_delayed():
     )
 
 @journeys_bp.route("/<int:journey_id>/safety-events", methods=["GET"])
-@jwt_required()
+@role_required("USER")
 def list_journey_safety_events(journey_id: int):
     """Retrieve all safety events (route deviations, unexpected stops) for a journey."""
     user_id = int(get_jwt_identity())
@@ -335,7 +338,7 @@ def list_journey_safety_events(journey_id: int):
     )
 
 @journeys_bp.route("/<int:journey_id>/safety-events/active", methods=["GET"])
-@jwt_required()
+@role_required("USER")
 def get_active_safety_events(journey_id: int):
     """Retrieve currently ACTIVE safety events for a journey."""
     user_id = int(get_jwt_identity())
@@ -348,7 +351,7 @@ def get_active_safety_events(journey_id: int):
     )
 
 @journeys_bp.route("/<int:journey_id>/safety-events/<int:event_id>/acknowledge", methods=["POST"])
-@jwt_required()
+@role_required("USER")
 def acknowledge_safety_event(journey_id: int, event_id: int):
     """User acknowledges an active safety event."""
     user_id = int(get_jwt_identity())
@@ -361,7 +364,7 @@ def acknowledge_safety_event(journey_id: int, event_id: int):
     )
 
 @journeys_bp.route("/<int:journey_id>/safety-events/<int:event_id>/resolve", methods=["POST"])
-@jwt_required()
+@role_required("USER")
 def resolve_safety_event(journey_id: int, event_id: int):
     """User resolves a safety event (e.g. expected stop, intentional detour)."""
     user_id = int(get_jwt_identity())
@@ -385,7 +388,7 @@ def resolve_safety_event(journey_id: int, event_id: int):
     )
 
 @journeys_bp.route("/<int:journey_id>/risk-analysis", methods=["POST"])
-@jwt_required()
+@role_required("USER")
 def analyze_journey_risk(journey_id: int):
     """Execute on-demand or periodic ML risk analysis for an active journey."""
     user_id = int(get_jwt_identity())
@@ -405,7 +408,7 @@ def analyze_journey_risk(journey_id: int):
     )
 
 @journeys_bp.route("/<int:journey_id>/risk-analysis/latest", methods=["GET"])
-@jwt_required()
+@role_required("USER")
 def get_journey_latest_risk(journey_id: int):
     """Retrieve the latest ML risk analysis for an authenticated user's journey."""
     user_id = int(get_jwt_identity())
@@ -419,7 +422,7 @@ def get_journey_latest_risk(journey_id: int):
     )
 
 @journeys_bp.route("/<int:journey_id>/risk-analysis/history", methods=["GET"])
-@jwt_required()
+@role_required("USER")
 def get_journey_risk_history(journey_id: int):
     """Retrieve chronological risk evaluation history for a journey."""
     user_id = int(get_jwt_identity())
@@ -444,7 +447,7 @@ def get_journey_risk_history(journey_id: int):
     )
 
 @journeys_bp.route("/<int:journey_id>/emergency-events", methods=["POST"])
-@jwt_required()
+@role_required("USER")
 def trigger_journey_emergency(journey_id: int):
     """Trigger an emergency SOS event directly associated with an active journey."""
     user_id = int(get_jwt_identity())
@@ -463,9 +466,15 @@ def trigger_journey_emergency(journey_id: int):
         location_address=cleaned.get("location_address"),
         client_action_id=cleaned.get("client_action_id")
     )
+    provider = get_alert_provider()
+    msg = (
+        "Journey emergency SOS recorded (MOCK alert provider active — no real cellular SMS sent)."
+        if getattr(provider, "is_mock", True)
+        else "Journey emergency SOS triggered and dispatched to configured SMS provider."
+    )
     return api_response(
         data=EmergencyService.get_emergency_event(event.id, user_id),
-        message="Journey emergency SOS alert triggered successfully. Level 1 contacts notified.",
+        message=msg,
         status_code=201,
         success=True
     )

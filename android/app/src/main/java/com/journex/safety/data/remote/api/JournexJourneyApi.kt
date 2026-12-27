@@ -1,0 +1,46 @@
+package com.journex.safety.data.remote.api
+
+import com.journex.safety.data.remote.model.ApiResponse
+import com.journex.safety.data.remote.model.JourneyCancelRequest
+import com.journex.safety.data.remote.model.JourneyCreateRequest
+import com.journex.safety.data.remote.model.JourneyDto
+import com.journex.safety.data.remote.model.JourneyListResponseData
+import retrofit2.Response
+import retrofit2.http.Body
+import retrofit2.http.GET
+import retrofit2.http.POST
+import retrofit2.http.Path
+import retrofit2.http.Query
+
+interface JournexJourneyApi {
+
+    @POST("api/v1/journeys")
+    suspend fun createJourney(
+        @Body request: JourneyCreateRequest
+    ): Response<ApiResponse<JourneyDto>>
+
+    @POST("api/v1/journeys/{journeyId}/start")
+    suspend fun startJourney(
+        @Path("journeyId") journeyId: Long
+    ): Response<ApiResponse<JourneyDto>>
+
+    @GET("api/v1/journeys/active")
+    suspend fun getActiveJourney(): Response<ApiResponse<JourneyDto?>>
+
+    @GET("api/v1/journeys/history")
+    suspend fun getJourneyHistory(
+        @Query("page") page: Int = 1,
+        @Query("per_page") perPage: Int = 20
+    ): Response<ApiResponse<JourneyListResponseData>>
+
+    @POST("api/v1/journeys/{journeyId}/complete")
+    suspend fun completeJourney(
+        @Path("journeyId") journeyId: Long
+    ): Response<ApiResponse<JourneyDto>>
+
+    @POST("api/v1/journeys/{journeyId}/cancel")
+    suspend fun cancelJourney(
+        @Path("journeyId") journeyId: Long,
+        @Body request: JourneyCancelRequest = JourneyCancelRequest()
+    ): Response<ApiResponse<JourneyDto>>
+}

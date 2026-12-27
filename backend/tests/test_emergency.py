@@ -132,8 +132,13 @@ def test_standalone_emergency_creation_and_level_1_dispatch(client, user_with_co
     d1 = data["dispatches"][0]
     assert d1["escalation_level"] == 1
     assert d1["contact_name"] == "Primary Guardian (Mom)"
-    assert d1["status"] == "DELIVERED"
+    assert d1["status"] == "MOCK_LOGGED"
+    assert d1["is_mock"] is True
+    assert d1["delivered_at"] is None
     assert d1["provider_message_id"] is not None
+    assert data["provider_mode"] == "MOCK"
+    assert data["real_sms_enabled"] is False
+    assert "mock" in res.get_json()["message"].lower()
 
 # --- 2. Journey-Scoped Emergency Trigger & Coordinate Inheritance ---
 
@@ -257,7 +262,10 @@ def test_delivery_status_and_history(client, user_with_contacts):
     deliv_data = deliv_res.get_json()["data"]
     assert deliv_data["emergency_event_id"] == event_id
     assert deliv_data["total_dispatches"] >= 1
-    assert deliv_data["dispatches"][0]["status"] == "DELIVERED"
+    assert deliv_data["provider_mode"] == "MOCK"
+    assert deliv_data["real_sms_enabled"] is False
+    assert deliv_data["dispatches"][0]["status"] == "MOCK_LOGGED"
+    assert deliv_data["dispatches"][0]["is_mock"] is True
 
     # User history
     hist_res = client.get("/api/v1/emergency-events", headers=headers)

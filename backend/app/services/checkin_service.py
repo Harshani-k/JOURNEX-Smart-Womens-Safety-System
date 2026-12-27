@@ -151,6 +151,17 @@ class CheckinService:
             checkin.status = "MISSED"
             db.session.commit()
             logger.warning("Check-in id=%d expired before confirmation. Marked MISSED.", checkin.id)
+            try:
+                from app.services.emergency_service import EmergencyService
+                EmergencyService.create_emergency_event(
+                    user_id=checkin.user_id,
+                    journey_id=checkin.journey_id,
+                    trigger_type="MISSED_CHECKIN_ESCALATION",
+                    client_action_id=f"missed-checkin-{checkin.id}"
+                )
+            except Exception:
+                db.session.rollback()
+                logger.exception("Missed check-in %s was recorded, but emergency dispatch could not be started.", checkin.id)
             raise ConflictException("Check-in deadline has expired. Check-in is marked as MISSED.")
 
         checkin.status = "CONFIRMED_SAFE"
@@ -181,7 +192,7 @@ class CheckinService:
         return checkin.to_dict()
 
     @staticmethod
-    def detect_missed_checkins(reference_time: Optional[datetime] = None) -> int:
+    def detect_missed_checkins(reference_time: Optional[datetime] = None, user_id: Optional[int] = None) -> int:
         """
         Scans for overdue check-ins whose deadline has passed and marks them MISSED.
         Idempotent and safe for concurrent execution.
@@ -190,23 +201,43 @@ class CheckinService:
         if now.tzinfo is None:
             now = now.replace(tzinfo=timezone.utc)
 
-        overdue_checkins = (
-            CheckIn.query.join(Journey, CheckIn.journey_id == Journey.id)
-            .filter(
-                CheckIn.status.in_(["SCHEDULED", "REMINDED"]),
-                CheckIn.deadline_at < now,
-                Journey.status == "ACTIVE"
-            )
-            .all()
+        overdue_query = CheckIn.query.join(Journey, CheckIn.journey_id == Journey.id).filter(
+            CheckIn.status.in_(["SCHEDULED", "REMINDED"]),
+            CheckIn.deadline_at < now,
+            Journey.status == "ACTIVE"
         )
+        if user_id is not None:
+            overdue_query = overdue_query.filter(CheckIn.user_id == user_id)
+        overdue_checkins = overdue_query.all()
 
-        count = 0
-        for c in overdue_checkins:
-            c.status = "MISSED"
-            count += 1
+        missed_ids = []
+        for checkin in overdue_checkins:
+            checkin.status = "MISSED"
+            missed_ids.append(checkin.id)
 
-        if count > 0:
+        if missed_ids:
+            # Persist MISSED first. Emergency dispatch is a separate transaction so a
+            # provider failure cannot undo the check-in state transition.
             db.session.commit()
-            logger.info("Detected and updated %d overdue check-ins to MISSED.", count)
+            logger.info("Detected and updated %d overdue check-ins to MISSED.", len(missed_ids))
 
-        return count
+            from app.services.emergency_service import EmergencyService
+            for checkin_id in missed_ids:
+                checkin = db.session.get(CheckIn, checkin_id)
+                if not checkin:
+                    continue
+                try:
+                    EmergencyService.create_emergency_event(
+                        user_id=checkin.user_id,
+                        journey_id=checkin.journey_id,
+                        trigger_type="MISSED_CHECKIN_ESCALATION",
+                        client_action_id=f"missed-checkin-{checkin.id}"
+                    )
+                except Exception:
+                    db.session.rollback()
+                    logger.exception(
+                        "Missed check-in %s was recorded, but emergency dispatch could not be started.",
+                        checkin_id
+                    )
+
+        return len(missed_ids)

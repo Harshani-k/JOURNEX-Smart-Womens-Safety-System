@@ -26,6 +26,13 @@ class TrustedContact(db.Model):
     is_primary = db.Column(db.Boolean, default=False, nullable=False)
     consent_status = db.Column(db.String(20), default="PENDING", nullable=False)
     verified_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    parent_user_id = db.Column(
+        db.Integer,
+        db.ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True
+    )
+    invite_code = db.Column(db.String(32), unique=True, nullable=True, index=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -40,7 +47,13 @@ class TrustedContact(db.Model):
 
     user = db.relationship(
         "User",
+        foreign_keys=[user_id],
         backref=db.backref("trusted_contacts", cascade="all, delete-orphan", order_by="TrustedContact.priority")
+    )
+    parent_user = db.relationship(
+        "User",
+        foreign_keys=[parent_user_id],
+        backref=db.backref("linked_guardian_contacts", lazy="dynamic")
     )
 
     def to_dict(self) -> dict:
@@ -54,6 +67,8 @@ class TrustedContact(db.Model):
             "is_primary": self.is_primary,
             "consent_status": self.consent_status,
             "verified_at": self.verified_at.isoformat() if self.verified_at else None,
+            "parent_user_id": self.parent_user_id,
+            "invite_code": self.invite_code,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None
         }

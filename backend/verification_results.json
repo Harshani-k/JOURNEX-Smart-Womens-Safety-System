@@ -1,0 +1,415 @@
+[
+  {
+    "id": "AUTH-REG-01",
+    "category": "Authentication",
+    "description": "Register new USER account (with hyphen/spaces)",
+    "status": "PASS",
+    "details": {
+      "data": {
+        "tokens": {
+          "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJmcmVzaCI6ZmFsc2UsImlhdCI6MTc5NTg4MTQxMiwianRpIjoiOGMzNTBjZmQtNWI5OS00NzE5LTlmYWQtYjY2NDk1ZjY3NmQ1IiwidHlwZSI6ImFjY2VzcyIsInN1YiI6IjE4IiwibmJmIjoxNzk1ODgxNDEyLCJjc3JmIjoiOTAzOTNiNDMtZDhlMy00MTZkLTg4NzEtMTdlYzc3YjkxOTQxIiwiZXhwIjoxNzk1ODg1MDEyLCJyb2xlIjoiVVNFUiJ9.Sz6DY9TbqK0jUnULtJG1TjlS8NdT-86qXSRGDybYPEE",
+          "refresh_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJmcmVzaCI6ZmFsc2UsImlhdCI6MTc5NTg4MTQxMiwianRpIjoiNTdkNTViODctODhkOC00YTExLThkYWUtMmFiMTNhODcxN2QxIiwidHlwZSI6InJlZnJlc2giLCJzdWIiOiIxOCIsIm5iZiI6MTc5NTg4MTQxMiwiY3NyZiI6IjNjNDI4MjFhLWI2YzctNGM3Ny04NzRkLWFlZDEwOGUxOGNlZCIsImV4cCI6MTc5ODQ3MzQxMiwicm9sZSI6IlVTRVIifQ.MbDYZiXMr-qycL8ogjUaIlTrWiT72yNDr9igVrDnxZI",
+          "token_type": "Bearer"
+        },
+        "user": {
+          "created_at": "2026-11-28T15:56:52.482012",
+          "email": "verify_user_1795881411@journex.org",
+          "full_name": "Ananya-Rao S",
+          "id": 18,
+          "is_active": true,
+          "phone_number": "+919876541411",
+          "role": "USER",
+          "updated_at": "2026-11-28T15:56:52.482012"
+        }
+      },
+      "errors": null,
+      "message": "User registered successfully.",
+      "success": true,
+      "timestamp": "2026-11-28T15:56:52.488919+00:00"
+    }
+  },
+  {
+    "id": "DB-USER-01",
+    "category": "Database",
+    "description": "Verify USER record persisted with scrypt hash and role",
+    "status": "PASS",
+    "details": {
+      "row_found": true,
+      "id": 18,
+      "role": "USER",
+      "is_active": 1,
+      "hash_prefix": "scrypt:32768:8:1"
+    }
+  },
+  {
+    "id": "AUTH-REG-02",
+    "category": "Authentication",
+    "description": "Register new PARENT account (with apostrophe)",
+    "status": "PASS",
+    "details": {
+      "data": {
+        "tokens": {
+          "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJmcmVzaCI6ZmFsc2UsImlhdCI6MTc5NTg4MTQxMiwianRpIjoiOGQwYjcyM2UtMDBkMi00NzA0LWFlZWQtYjU0MDE3ZDA3ODllIiwidHlwZSI6ImFjY2VzcyIsInN1YiI6IjE5IiwibmJmIjoxNzk1ODgxNDEyLCJjc3JmIjoiZGVhZjUyM2UtNTYzOC00ZDUzLTljNjUtYjBlNzcyMjIwNTY3IiwiZXhwIjoxNzk1ODg1MDEyLCJyb2xlIjoiUEFSRU5UIn0.RpfdoMMyBDuTA9LEilIW0vkDmqhJGEHbOgAFMs_qD8s",
+          "refresh_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJmcmVzaCI6ZmFsc2UsImlhdCI6MTc5NTg4MTQxMiwianRpIjoiZmZjMjA0YzctZWQzYi00OTFhLTkxMjMtOTA1OTQ2ZjQwNDQyIiwidHlwZSI6InJlZnJlc2giLCJzdWIiOiIxOSIsIm5iZiI6MTc5NTg4MTQxMiwiY3NyZiI6IjkyMDM2YzFiLWYyMmMtNGFmZi05MjA0LTJkOTA0ZGI2ZmZjZSIsImV4cCI6MTc5ODQ3MzQxMiwicm9sZSI6IlBBUkVOVCJ9.zqU45Ohrx6xFdBCUs-L1JzS3yOl0zfC0X_nrkmuL-kw",
+          "token_type": "Bearer"
+        },
+        "user": {
+          "created_at": "2026-11-28T15:56:52.644273",
+          "email": "verify_parent_1795881411@journex.org",
+          "full_name": "John O'Connor",
+          "id": 19,
+          "is_active": true,
+          "phone_number": "+919876531411",
+          "role": "PARENT",
+          "updated_at": "2026-11-28T15:56:52.644273"
+        }
+      },
+      "errors": null,
+      "message": "User registered successfully.",
+      "success": true,
+      "timestamp": "2026-11-28T15:56:52.650251+00:00"
+    }
+  },
+  {
+    "id": "DB-PARENT-01",
+    "category": "Database",
+    "description": "Verify PARENT record persisted with scrypt hash and role",
+    "status": "PASS",
+    "details": {
+      "row_found": true,
+      "id": 19,
+      "role": "PARENT",
+      "is_active": 1,
+      "hash_prefix": "scrypt:32768:8:1"
+    }
+  },
+  {
+    "id": "AUTH-DUP-01",
+    "category": "Validation",
+    "description": "Duplicate email rejection with 409 and friendly message",
+    "status": "PASS",
+    "details": {
+      "data": null,
+      "errors": {
+        "code": 409,
+        "type": "ConflictException"
+      },
+      "message": "An account with this email address already exists. Please log in instead.",
+      "success": false,
+      "timestamp": "2026-11-28T15:56:52.656783+00:00"
+    }
+  },
+  {
+    "id": "AUTH-DUP-02",
+    "category": "Validation",
+    "description": "Duplicate phone rejection with 409 and friendly message",
+    "status": "PASS",
+    "details": {
+      "data": null,
+      "errors": {
+        "code": 409,
+        "type": "ConflictException"
+      },
+      "message": "An account with this phone number already exists.",
+      "success": false,
+      "timestamp": "2026-11-28T15:56:52.663925+00:00"
+    }
+  },
+  {
+    "id": "AUTH-LOG-01",
+    "category": "Authentication",
+    "description": "Login with correct credentials",
+    "status": "PASS",
+    "details": {
+      "status_code": 200
+    }
+  },
+  {
+    "id": "AUTH-LOG-02",
+    "category": "Authentication",
+    "description": "Login with incorrect password returns 401 identical message",
+    "status": "PASS",
+    "details": {
+      "data": null,
+      "errors": {
+        "code": 401,
+        "type": "UnauthorizedException"
+      },
+      "message": "Invalid email or password. Please check your details.",
+      "success": false,
+      "timestamp": "2026-11-28T15:56:52.966439+00:00"
+    }
+  },
+  {
+    "id": "AUTH-LOG-03",
+    "category": "Authentication",
+    "description": "Login with unknown account returns 401 identical message",
+    "status": "PASS",
+    "details": {
+      "data": null,
+      "errors": {
+        "code": 401,
+        "type": "UnauthorizedException"
+      },
+      "message": "Invalid email or password. Please check your details.",
+      "success": false,
+      "timestamp": "2026-11-28T15:56:52.972434+00:00"
+    }
+  },
+  {
+    "id": "AUTH-LOG-04",
+    "category": "Authentication",
+    "description": "Login with random/malformed credentials rejected",
+    "status": "PASS",
+    "details": {
+      "data": null,
+      "errors": {
+        "code": 400,
+        "type": "BadRequestException"
+      },
+      "message": "Please enter a valid email address.",
+      "success": false,
+      "timestamp": "2026-11-28T15:56:52.977935+00:00"
+    }
+  },
+  {
+    "id": "AUTH-LOG-05",
+    "category": "Authentication",
+    "description": "Login as PARENT through Parent Login",
+    "status": "PASS",
+    "details": {
+      "status_code": 200
+    }
+  },
+  {
+    "id": "ROLE-MIS-01",
+    "category": "Role Authorization",
+    "description": "USER attempting Parent Login blocked with 403",
+    "status": "PASS",
+    "details": {
+      "data": null,
+      "errors": {
+        "code": 403,
+        "type": "ForbiddenException"
+      },
+      "message": "Role unauthorized: This account cannot be used for this login option.",
+      "success": false,
+      "timestamp": "2026-11-28T15:56:53.276245+00:00"
+    }
+  },
+  {
+    "id": "ROLE-MIS-02",
+    "category": "Role Authorization",
+    "description": "PARENT attempting User Login blocked with 403",
+    "status": "PASS",
+    "details": {
+      "data": null,
+      "errors": {
+        "code": 403,
+        "type": "ForbiddenException"
+      },
+      "message": "Role unauthorized: This account cannot be used for this login option.",
+      "success": false,
+      "timestamp": "2026-11-28T15:56:53.429974+00:00"
+    }
+  },
+  {
+    "id": "ROLE-API-01",
+    "category": "Role Authorization",
+    "description": "USER token calling /parent/dashboard returns 403 Forbidden",
+    "status": "PASS",
+    "details": {
+      "data": null,
+      "errors": {
+        "code": 403,
+        "type": "ForbiddenException"
+      },
+      "message": "Forbidden: Account role 'USER' is not authorized to access this resource. Required: ['PARENT']",
+      "success": false,
+      "timestamp": "2026-11-28T15:56:53.438999+00:00"
+    }
+  },
+  {
+    "id": "ROLE-API-02",
+    "category": "Role Authorization",
+    "description": "USER token calling /parent/linked-users returns 403 Forbidden",
+    "status": "PASS",
+    "details": {
+      "data": null,
+      "errors": {
+        "code": 403,
+        "type": "ForbiddenException"
+      },
+      "message": "Forbidden: Account role 'USER' is not authorized to access this resource. Required: ['PARENT']",
+      "success": false,
+      "timestamp": "2026-11-28T15:56:53.445049+00:00"
+    }
+  },
+  {
+    "id": "ROLE-API-03",
+    "category": "Role Authorization",
+    "description": "PARENT token calling /journeys returns 403 Forbidden",
+    "status": "PASS",
+    "details": {
+      "data": null,
+      "errors": {
+        "code": 403,
+        "type": "ForbiddenException"
+      },
+      "message": "Forbidden: Account role 'PARENT' is not authorized to access this resource. Required: ['USER']",
+      "success": false,
+      "timestamp": "2026-11-28T15:56:53.451470+00:00"
+    }
+  },
+  {
+    "id": "ROLE-API-04",
+    "category": "Role Authorization",
+    "description": "PARENT token calling /profile returns 403 Forbidden",
+    "status": "PASS",
+    "details": {
+      "data": null,
+      "errors": {
+        "code": 403,
+        "type": "ForbiddenException"
+      },
+      "message": "Forbidden: Account role 'PARENT' is not authorized to access this resource. Required: ['USER']",
+      "success": false,
+      "timestamp": "2026-11-28T15:56:53.457464+00:00"
+    }
+  },
+  {
+    "id": "JWT-01",
+    "category": "Security",
+    "description": "Missing JWT on protected endpoint returns 401 Unauthorized",
+    "status": "PASS",
+    "details": {
+      "data": null,
+      "errors": {
+        "code": "AUTHORIZATION_REQUIRED",
+        "description": "Missing Authorization Header"
+      },
+      "message": "Authorization token is required to access this resource.",
+      "success": false,
+      "timestamp": "2026-11-28T15:56:53.461878+00:00"
+    }
+  },
+  {
+    "id": "JWT-02",
+    "category": "Security",
+    "description": "Invalid/tampered JWT returns 401/422 Unprocessable/Unauthorized",
+    "status": "PASS",
+    "details": {
+      "data": null,
+      "errors": {
+        "code": "TOKEN_INVALID",
+        "description": "Invalid header padding"
+      },
+      "message": "Invalid token signature or formatting.",
+      "success": false,
+      "timestamp": "2026-11-28T15:56:53.465902+00:00"
+    }
+  },
+  {
+    "id": "PARENT-CONSENT-01",
+    "category": "Consent & Privacy",
+    "description": "Parent dashboard without linked consent returns has_linked_user=False (no data leak)",
+    "status": "PASS",
+    "details": {
+      "has_linked_user": false,
+      "message": "Parent dashboard data retrieved successfully."
+    }
+  },
+  {
+    "id": "VAL-01",
+    "category": "Validation",
+    "description": "Malformed email rejected with 400",
+    "status": "PASS",
+    "details": {
+      "data": null,
+      "errors": {
+        "code": 400,
+        "type": "BadRequestException"
+      },
+      "message": "Please enter a valid email address.",
+      "success": false,
+      "timestamp": "2026-11-28T15:56:53.479665+00:00"
+    }
+  },
+  {
+    "id": "VAL-02",
+    "category": "Validation",
+    "description": "Short phone number rejected with 400",
+    "status": "PASS",
+    "details": {
+      "data": null,
+      "errors": {
+        "code": 400,
+        "type": "BadRequestException"
+      },
+      "message": "Please enter a valid 10-digit mobile number.",
+      "success": false,
+      "timestamp": "2026-11-28T15:56:53.483709+00:00"
+    }
+  },
+  {
+    "id": "VAL-03",
+    "category": "Validation",
+    "description": "Password < 8 characters rejected with 400",
+    "status": "PASS",
+    "details": {
+      "data": null,
+      "errors": {
+        "code": 400,
+        "type": "BadRequestException"
+      },
+      "message": "Password must contain at least 8 characters, including uppercase, lowercase, number and special character.",
+      "success": false,
+      "timestamp": "2026-11-28T15:56:53.487709+00:00"
+    }
+  },
+  {
+    "id": "VAL-04",
+    "category": "Validation",
+    "description": "Password without digits rejected with 400",
+    "status": "PASS",
+    "details": {
+      "data": null,
+      "errors": {
+        "code": 400,
+        "type": "BadRequestException"
+      },
+      "message": "Password must contain at least 8 characters, including uppercase, lowercase, number and special character.",
+      "success": false,
+      "timestamp": "2026-11-28T15:56:53.491715+00:00"
+    }
+  },
+  {
+    "id": "VAL-05",
+    "category": "Validation",
+    "description": "Names with hyphens, apostrophes and spaces accepted with 201",
+    "status": "PASS",
+    "details": {
+      "data": {
+        "tokens": {
+          "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJmcmVzaCI6ZmFsc2UsImlhdCI6MTc5NTg4MTQxMywianRpIjoiYWJmYmVkYzUtM2U5MC00MDZkLWI2ODItYTM0YmJiMTI0ZThhIiwidHlwZSI6ImFjY2VzcyIsInN1YiI6IjIwIiwibmJmIjoxNzk1ODgxNDEzLCJjc3JmIjoiMTBmYjMyNzctMGQ4Mi00YmVjLWFmZGMtYmVmOTNiODBiMGY5IiwiZXhwIjoxNzk1ODg1MDEzLCJyb2xlIjoiVVNFUiJ9.JlNjO7Jb4KbLCYzXitW3yTcrWQtNEh8h3m5XkiD7_8o",
+          "refresh_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJmcmVzaCI6ZmFsc2UsImlhdCI6MTc5NTg4MTQxMywianRpIjoiMjIxYmI0ODgtYWY2Mi00OWQwLWFiZTItN2U0ZWQzOWExNjY4IiwidHlwZSI6InJlZnJlc2giLCJzdWIiOiIyMCIsIm5iZiI6MTc5NTg4MTQxMywiY3NyZiI6IjRjYjVlMmFjLWE1ODUtNGZjOC05OTkxLWExMTk1ZWE0MTMwYiIsImV4cCI6MTc5ODQ3MzQxMywicm9sZSI6IlVTRVIifQ.98S_dehwq6bzH0DbQs7JDRlyPHskZr7GfOZGnCy8xb4",
+          "token_type": "Bearer"
+        },
+        "user": {
+          "created_at": "2026-11-28T15:56:53.648666",
+          "email": "mj_1795881411@journex.org",
+          "full_name": "Mary-Jane Watson O'Connor",
+          "id": 20,
+          "is_active": true,
+          "phone_number": "+919876511411",
+          "role": "USER",
+          "updated_at": "2026-11-28T15:56:53.648666"
+        }
+      },
+      "errors": null,
+      "message": "User registered successfully.",
+      "success": true,
+      "timestamp": "2026-11-28T15:56:53.655704+00:00"
+    }
+  }
+]

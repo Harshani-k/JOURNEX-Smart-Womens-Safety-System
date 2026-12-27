@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.journex.safety.JournexApp
-import com.journex.safety.data.repository.CheckInRepository
 import com.journex.safety.notification.CheckInNotificationManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,11 +33,10 @@ class CheckInActionReceiver : BroadcastReceiver() {
             // Dismiss notification immediately
             CheckInNotificationManager.cancelNotification(context)
 
-            // Perform background safe confirmation via repository
+            // Perform background safe confirmation via shared authenticated repository
             val app = context.applicationContext as JournexApp
-            val repository = CheckInRepository(app.database)
             CoroutineScope(Dispatchers.IO).launch {
-                repository.confirmSafety(journeyId, checkInId)
+                app.checkInRepository.confirmSafety(journeyId, checkInId)
             }
         }
     }

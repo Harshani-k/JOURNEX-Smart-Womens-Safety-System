@@ -1,12 +1,9 @@
 package com.journex.safety.ui.screens.journey
 
-import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.background
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,33 +21,27 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.GpsNotFixed
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,7 +49,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,11 +62,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.journex.safety.JournexApp
+import com.journex.safety.data.remote.UiMessageMapper
+import com.journex.safety.data.remote.model.DelayStatusDto
+import com.journex.safety.data.repository.OsmGeocodingRepository
+import com.journex.safety.data.security.PrivacyPreferences
+import com.journex.safety.domain.EtaCalculationResult
+import com.journex.safety.domain.EtaCalculator
 import com.journex.safety.location.GpsLocationFix
 import com.journex.safety.location.RealLocationManager
+import com.journex.safety.notification.CheckInNotificationManager
 import com.journex.safety.service.JourneyTrackingService
-import com.journex.safety.ui.components.JournexTopAppBar
+import com.journex.safety.ui.components.AppCard
+import com.journex.safety.ui.components.AppDimens
+import com.journex.safety.ui.components.AppTopBar
+import com.journex.safety.ui.components.PrimaryButton
+import com.journex.safety.ui.components.SecondaryButton
 import com.journex.safety.ui.components.SosEmergencyButton
+import com.journex.safety.ui.components.StatusBadge
 import com.journex.safety.ui.theme.EmergencyRed
 import com.journex.safety.ui.theme.EmergencyRedContainer
 import com.journex.safety.ui.theme.EmergencyRedDark
@@ -89,11 +91,10 @@ import com.journex.safety.ui.theme.PurpleDark
 import com.journex.safety.ui.theme.PurplePrimary
 import com.journex.safety.ui.theme.WarningAmber
 import com.journex.safety.ui.theme.WarningAmberContainer
+import com.journex.safety.utils.DeviceCompatibilityHelper
 import com.journex.safety.utils.PermissionUtils
-import com.journex.safety.data.local.entity.CheckInRecordEntity
-import com.journex.safety.data.local.entity.SafetyEventEntity
-import com.journex.safety.data.remote.model.DelayStatusDto
-import com.journex.safety.notification.CheckInNotificationManager
+import android.Manifest
+import android.os.Build
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -113,17 +114,23 @@ enum class TrackingState {
 fun ActiveJourneyScreen(
     destination: String?,
     etaText: String?,
-    isRealGps: Boolean = true,
-    journeyId: Long = 1L,
+    journeyId: Long,
     onNavigateBackToDashboard: () -> Unit,
-    onEndJourney: () -> Unit,
-    onTriggerSos: () -> Unit
+    onCompleteJourney: suspend (journeyId: Long, incognito: Boolean) -> Result<Unit>,
+    onCancelJourney: suspend (journeyId: Long, reason: String) -> Result<Unit>,
+    onJourneyFinished: () -> Unit
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as JournexApp
+    val privacyPrefs = remember { PrivacyPreferences(context) }
 
     var hasLocationPerm by remember { mutableStateOf(PermissionUtils.hasLocationPermission(context)) }
-    var isGpsHardwareEnabled by remember { mutableStateOf(RealLocationManager.isLocationEnabled(context)) }
+    var hasNotificationPerm by remember { mutableStateOf(PermissionUtils.hasNotificationPermission(context)) }
+    var isOnline by remember { mutableStateOf(PermissionUtils.isNetworkConnected(context)) }
+    var isBatteryUnrestricted by remember { mutableStateOf(DeviceCompatibilityHelper.isIgnoringBatteryOptimizations(context)) }
+    var batteryGuideDismissed by remember { mutableStateOf(false) }
+    val oemGuidance = remember { DeviceCompatibilityHelper.oemBackgroundGuidance() }
+    val isGpsHardwareEnabled = RealLocationManager.isLocationEnabled(context)
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -131,14 +138,24 @@ fun ActiveJourneyScreen(
         hasLocationPerm = perms.values.any { it }
     }
 
-    val isServiceRunning by JourneyTrackingService.isServiceRunning.collectAsState()
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPerm = granted
+    }
 
-    // Local room unsynced count
+    // Request POST_NOTIFICATIONS once on Android 13+ so safety alerts & FGS notice are visible
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPerm) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val isServiceRunning by JourneyTrackingService.isServiceRunning.collectAsState()
     val unsyncedCount by app.database.journeyLocationDao()
         .getUnsyncedCountFlow(journeyId)
         .collectAsState(initial = 0)
 
-    // Local Location Manager for live screen coordinates
     val locationManager = remember { RealLocationManager(context) }
     var currentLiveFix by remember { mutableStateOf<GpsLocationFix?>(null) }
 
@@ -153,7 +170,6 @@ fun ActiveJourneyScreen(
         }
     }
 
-    // Determine current tracking state
     val trackingState = when {
         !hasLocationPerm -> TrackingState.GPS_PERMISSION_REQUIRED
         !isGpsHardwareEnabled -> TrackingState.GPS_DISABLED
@@ -163,45 +179,137 @@ fun ActiveJourneyScreen(
         else -> TrackingState.TRACKING_ACTIVE
     }
 
-    val scope = rememberCoroutineScope()
-    val latestCheckIn by app.checkInRepository.getLatestCheckInFlow(journeyId).collectAsState(initial = null)
-    val unsyncedCheckInCount by app.checkInRepository.getUnsyncedCountFlow(journeyId).collectAsState(initial = 0)
+    val latestCheckIn by app.database.checkInRecordDao().getLatestCheckInFlow(journeyId).collectAsState(initial = null)
+    val activeEmergency by app.emergencyRepository.getActiveEmergencyFlow().collectAsState(initial = null)
+    val dispatches by (activeEmergency?.let { app.emergencyRepository.getDispatchesForEventFlow(it.id) }
+        ?: kotlinx.coroutines.flow.flowOf(emptyList())).collectAsState(initial = emptyList())
     val activeSafetyEvents by app.safetyEventRepository.getActiveEventsFlow(journeyId).collectAsState(initial = emptyList())
     val latestRiskAnalysis by app.riskAnalysisRepository.getLatestRiskFlow(journeyId).collectAsState(initial = null)
-    var isEvaluatingRisk by remember { mutableStateOf(false) }
+    val activeJourneyEntity by app.database.activeJourneyDao().getActiveJourneyFlow().collectAsState(initial = null)
 
-    val activeEmergency by app.emergencyRepository.getActiveEmergencyFlow().collectAsState(initial = null)
-    val dispatches by app.emergencyRepository.getDispatchesForEventFlow(activeEmergency?.id ?: -1L).collectAsState(initial = emptyList())
-    var showCancelEmergencyDialog by remember { mutableStateOf(false) }
-
-    var delayStatus by remember { mutableStateOf<DelayStatusDto?>(null) }
     var countdownSeconds by remember { mutableStateOf(0L) }
-    var riskLevel by remember { mutableStateOf("LOW (NORMAL)") }
+    var liveEtaResult by remember { mutableStateOf<EtaCalculationResult?>(null) }
+    var liveEtaError by remember { mutableStateOf<String?>(null) }
+    var isRefreshingLiveEta by remember { mutableStateOf(false) }
+    var liveEtaClockMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var lastEtaRefreshAtMs by remember { mutableStateOf(0L) }
+    var lastEtaRefreshLat by remember { mutableStateOf<Double?>(null) }
+    var lastEtaRefreshLng by remember { mutableStateOf<Double?>(null) }
+    var etaRefreshTrigger by remember { mutableStateOf(0) }
+    var showCancelEmergencyDialog by remember { mutableStateOf(false) }
+    var showCancelJourneyDialog by remember { mutableStateOf(false) }
     var showExitDialog by remember { mutableStateOf(false) }
+    var delayStatus by remember { mutableStateOf<DelayStatusDto?>(null) }
+    var isEvaluatingRisk by remember { mutableStateOf(false) }
+    var isEndingJourney by remember { mutableStateOf(false) }
 
-    // Sync delivery status for active emergency
-    LaunchedEffect(activeEmergency?.id) {
-        val eventId = activeEmergency?.id
-        val serverId = activeEmergency?.serverEventId
-        if (eventId != null) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    // Ensure foreground tracking is active when entering screen for an active journey
+    LaunchedEffect(journeyId, hasLocationPerm) {
+        if (journeyId > 0 && hasLocationPerm && !isServiceRunning) {
+            JourneyTrackingService.startService(
+                context = context,
+                journeyId = journeyId,
+                destination = destination ?: "Destination"
+            )
+        }
+    }
+
+    // Periodic synchronization loop: delay status, active safety events, offline check-ins, and risk
+    LaunchedEffect(journeyId) {
+        if (journeyId <= 0) return@LaunchedEffect
+        app.checkInRepository.ensureActiveCheckIn(
+            context = context,
+            journeyId = journeyId,
+            intervalMinutes = 10,
+            gracePeriodMinutes = 6
+        )
+        while (true) {
+            isOnline = PermissionUtils.isNetworkConnected(context)
+            isBatteryUnrestricted = DeviceCompatibilityHelper.isIgnoringBatteryOptimizations(context)
+            hasNotificationPerm = PermissionUtils.hasNotificationPermission(context)
+            app.checkInRepository.syncPendingCheckIns()
+            app.checkInRepository.detectMissedCheckIns()
+            app.safetyEventRepository.syncPendingEvents()
+            app.emergencyRepository.syncPendingEmergencies()
+            delayStatus = app.checkInRepository.fetchJourneyDelayStatus(journeyId)
+            app.safetyEventRepository.fetchRemoteActiveEvents(journeyId)
+            app.riskAnalysisRepository.requestRiskAnalysis(journeyId, forceRecompute = false)
+            delay(15_000L)
+        }
+    }
+
+    // Keep live ETA countdown synchronized with device clock
+    LaunchedEffect(journeyId) {
+        while (true) {
+            delay(15_000L)
+            liveEtaClockMs = System.currentTimeMillis()
+        }
+    }
+
+    // Periodically refresh dynamic ETA from live GPS fix + destination coordinates (every 60s or >=100m move)
+    LaunchedEffect(
+        journeyId,
+        currentLiveFix?.latitude,
+        currentLiveFix?.longitude,
+        activeJourneyEntity?.destinationLatitude,
+        activeJourneyEntity?.destinationLongitude,
+        etaRefreshTrigger
+    ) {
+        val fix = currentLiveFix ?: return@LaunchedEffect
+        val dLat = activeJourneyEntity?.destinationLatitude ?: return@LaunchedEffect
+        val dLng = activeJourneyEntity?.destinationLongitude ?: return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        val movedKm = if (lastEtaRefreshLat != null && lastEtaRefreshLng != null) {
+            OsmGeocodingRepository.computeCorridorDistanceKm(
+                lastEtaRefreshLat!!, lastEtaRefreshLng!!, fix.latitude, fix.longitude
+            )
+        } else {
+            Double.MAX_VALUE
+        }
+        val elapsedMs = now - lastEtaRefreshAtMs
+        val shouldRefresh = lastEtaRefreshAtMs == 0L || elapsedMs >= 60_000L || movedKm >= 0.1
+        if (!shouldRefresh) return@LaunchedEffect
+
+        isRefreshingLiveEta = true
+        lastEtaRefreshAtMs = now
+        lastEtaRefreshLat = fix.latitude
+        lastEtaRefreshLng = fix.longitude
+
+        val res = app.osmGeocodingRepository.fetchRoutePreview(
+            originLat = fix.latitude,
+            originLng = fix.longitude,
+            destLat = dLat,
+            destLng = dLng,
+            transitMode = "Auto / Cab"
+        )
+        isRefreshingLiveEta = false
+        res.onSuccess { route ->
+            val updatedNow = System.currentTimeMillis()
+            liveEtaClockMs = updatedNow
+            liveEtaResult = EtaCalculator.calculate(route, "Auto / Cab", updatedNow)
+            liveEtaError = null
+        }.onFailure { err ->
+            liveEtaError = err.localizedMessage ?: "Live ETA refresh unavailable."
+        }
+    }
+
+    // Sync delivery status while emergency is ACTIVE or ESCALATED
+    LaunchedEffect(activeEmergency?.id, activeEmergency?.status, activeEmergency?.serverEventId) {
+        val em = activeEmergency
+        if (em != null && (em.status == "ACTIVE" || em.status == "ESCALATED")) {
             while (true) {
-                app.emergencyRepository.fetchDeliveryStatus(eventId, serverId)
-                delay(6000L)
+                if (em.serverEventId != null) {
+                    app.emergencyRepository.fetchDeliveryStatus(em.id, em.serverEventId)
+                }
+                delay(10_000L)
             }
         }
     }
 
-    // Initial check-in scheduling if none exists
-    LaunchedEffect(journeyId) {
-        if (latestCheckIn == null) {
-            app.checkInRepository.scheduleNextCheckIn(context, journeyId, intervalMinutes = 15)
-        }
-        delayStatus = app.checkInRepository.fetchJourneyDelayStatus(journeyId)
-        app.safetyEventRepository.fetchRemoteActiveEvents(journeyId)
-        app.riskAnalysisRepository.fetchLatestRisk(journeyId)
-    }
-
-    // Live countdown loop and missed check-in detection
+    // Live check-in countdown & missed detection
     LaunchedEffect(latestCheckIn) {
         val checkIn = latestCheckIn
         if (checkIn != null && (checkIn.status == "SCHEDULED" || checkIn.status == "REMINDED")) {
@@ -210,24 +318,23 @@ fun ActiveJourneyScreen(
                 val rem = Math.max(0L, (checkIn.deadlineAt - now) / 1000L)
                 countdownSeconds = rem
                 if (rem == 0L) {
-                    riskLevel = "MEDIUM (MISSED CHECK-IN TIMEOUT)"
+                    app.checkInRepository.markCheckInMissed(checkIn.id)
+                    app.riskAnalysisRepository.requestRiskAnalysis(journeyId, forceRecompute = true)
                     break
                 }
                 delay(1000L)
             }
-        } else if (checkIn != null && checkIn.status == "MISSED") {
-            riskLevel = "MEDIUM (MISSED CHECK-IN TIMEOUT)"
-            countdownSeconds = 0L
         } else {
-            riskLevel = "LOW (NORMAL)"
             countdownSeconds = 0L
         }
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            JournexTopAppBar(
+            AppTopBar(
                 title = "Live Journey Tracking",
+                subtitle = destination ?: "Active Journey",
                 canNavigateBack = true,
                 onNavigateBack = { showExitDialog = true }
             )
@@ -238,300 +345,360 @@ fun ActiveJourneyScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = AppDimens.ScreenPaddingHorizontal)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
 
-            // 1. Transparent GPS Mode & Status Header Banner
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = CardDefaults.outlinedCardBorder().copy(
-                    brush = androidx.compose.ui.graphics.SolidColor(LavenderBorder)
-                )
-            ) {
-                Column(modifier = Modifier.padding(18.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        when (trackingState) {
-                                            TrackingState.TRACKING_ACTIVE -> GuardianTeal
-                                            TrackingState.WAITING_FOR_LOCATION -> PurplePrimary
-                                            TrackingState.SYNC_PENDING -> GuardianTeal
-                                            TrackingState.GPS_PERMISSION_REQUIRED, TrackingState.GPS_DISABLED -> WarningAmber
-                                            TrackingState.TRACKING_STOPPED -> Color.Gray
-                                        }
-                                    )
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (isRealGps) "REAL GPS ACTIVE" else "DEMO SIMULATION",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (isRealGps) GuardianTeal else WarningAmber,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        Surface(
-                            color = when (trackingState) {
-                                TrackingState.TRACKING_ACTIVE -> GuardianTealContainer
-                                TrackingState.WAITING_FOR_LOCATION -> LavenderPrimary
-                                TrackingState.SYNC_PENDING -> GuardianTealContainer
-                                TrackingState.GPS_PERMISSION_REQUIRED, TrackingState.GPS_DISABLED -> WarningAmberContainer
-                                TrackingState.TRACKING_STOPPED -> MaterialTheme.colorScheme.surfaceVariant
-                            },
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = when (trackingState) {
-                                    TrackingState.TRACKING_ACTIVE -> "TRACKING ACTIVE"
-                                    TrackingState.WAITING_FOR_LOCATION -> "ACQUIRING FIX"
-                                    TrackingState.SYNC_PENDING -> "SYNC PENDING"
-                                    TrackingState.GPS_PERMISSION_REQUIRED -> "PERMISSION REQ"
-                                    TrackingState.GPS_DISABLED -> "GPS DISABLED"
-                                    TrackingState.TRACKING_STOPPED -> "STOPPED"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = when (trackingState) {
-                                    TrackingState.TRACKING_ACTIVE -> GuardianTeal
-                                    TrackingState.WAITING_FOR_LOCATION -> PurpleDark
-                                    TrackingState.SYNC_PENDING -> GuardianTeal
-                                    TrackingState.GPS_PERMISSION_REQUIRED, TrackingState.GPS_DISABLED -> WarningAmber
-                                    TrackingState.TRACKING_STOPPED -> Color.Gray
-                                },
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
+            // Offline Connectivity Indicator (accurate local queue visibility)
+            if (!isOnline) {
+                AppCard(
+                    containerColor = WarningAmberContainer,
+                    borderColor = WarningAmber,
+                    internalPadding = 12.dp
+                ) {
                     Text(
-                        text = destination ?: "Central Campus",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+                        text = "Offline Mode — GPS tracking & local records active",
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.5.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = WarningAmber
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "Estimated Arrival Window: ${etaText ?: "In 20 mins"}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = if (unsyncedCount > 0) {
+                            "$unsyncedCount location fix(es) queued locally. Alerts cannot reach guardians over the internet until connectivity returns."
+                        } else {
+                            "Data will sync automatically when connected. Alerts cannot reach guardians over the internet until connectivity returns."
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
 
-            // 2. Real GPS Hardware & Background Tracking Metrics Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = LavenderSurface),
-                border = CardDefaults.outlinedCardBorder().copy(
-                    brush = androidx.compose.ui.graphics.SolidColor(PurplePrimary)
-                )
-            ) {
-                Column(modifier = Modifier.padding(18.dp)) {
+            // Dismissible OEM-specific Battery Optimization Guidance (shown only when restricted)
+            if (!isBatteryUnrestricted && !batteryGuideDismissed) {
+                AppCard(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    borderColor = LavenderBorder,
+                    internalPadding = 12.dp
+                ) {
+                    Text(
+                        text = "Battery Optimization Active (${oemGuidance.manufacturerLabel})",
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.5.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = "${oemGuidance.explanation}\nPath: ${oemGuidance.settingsPathHint}",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (isServiceRunning) Icons.Default.GpsFixed else Icons.Default.GpsNotFixed,
-                                contentDescription = "GPS Fix",
-                                tint = PurplePrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Live Coordinates & Telemetry",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = PurpleDark
-                            )
+                        TextButton(onClick = { batteryGuideDismissed = true }) {
+                            Text("Dismiss", style = MaterialTheme.typography.labelSmall)
                         }
-
-                        // Background Service Running Badge
-                        if (isServiceRunning) {
-                            Surface(
-                                color = GuardianTealContainer,
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    text = "Foreground Service ON",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = GuardianTeal,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
+                        TextButton(onClick = {
+                            DeviceCompatibilityHelper.openBatteryOptimizationSettings(context)
+                        }) {
+                            Text(
+                                "Battery Settings",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PurplePrimary
+                            )
                         }
                     }
+                }
+            }
 
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    val loc = currentLiveFix
-                    if (loc != null) {
-                        val latStr = String.format(Locale.US, "%.5f° %s", Math.abs(loc.latitude), if (loc.latitude >= 0) "N" else "S")
-                        val lngStr = String.format(Locale.US, "%.5f° %s", Math.abs(loc.longitude), if (loc.longitude >= 0) "E" else "W")
-
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column {
-                                Text(text = "Latitude / Longitude", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(text = "$latStr, $lngStr", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(text = "GPS Accuracy", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(
-                                    text = "± ${loc.accuracy.toInt()} m",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (loc.accuracy <= 20f) GuardianTeal else WarningAmber
+            // 1. GPS Status Banner
+            AppCard(internalPadding = 12.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when (trackingState) {
+                                        TrackingState.TRACKING_ACTIVE, TrackingState.SYNC_PENDING -> GuardianTeal
+                                        TrackingState.WAITING_FOR_LOCATION -> PurplePrimary
+                                        TrackingState.GPS_PERMISSION_REQUIRED, TrackingState.GPS_DISABLED -> WarningAmber
+                                        TrackingState.TRACKING_STOPPED -> Color.Gray
+                                    }
                                 )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column {
-                                Text(text = "Last GPS Update", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-                                Text(text = timeFormat.format(Date(loc.timestamp)), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(text = "Speed / Heading", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                val speedKmH = loc.speed?.let { it * 3.6f } ?: 0f
-                                Text(text = "${String.format(Locale.US, "%.1f", speedKmH)} km/h", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    } else {
+                        )
                         Text(
-                            text = if (!hasLocationPerm) "Location permission required to stream real GPS coordinates."
-                            else if (!isGpsHardwareEnabled) "Device GPS is disabled. Please enable location services in Settings."
-                            else if (!isServiceRunning) "Foreground tracking service is currently stopped."
-                            else "Acquiring satellite GPS fix... Stand near open sky or window.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "REAL GPS MONITORING",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = GuardianTeal,
+                            fontWeight = FontWeight.Bold
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Backend Synchronization Status Badge
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (unsyncedCount == 0) Icons.Default.CloudDone else Icons.Default.CloudUpload,
-                                contentDescription = "Sync",
-                                tint = if (unsyncedCount == 0) GuardianTeal else WarningAmber,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (unsyncedCount == 0) "Backend Storage Synced" else "Sync Pending ($unsyncedCount fixes stored locally)",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (unsyncedCount == 0) GuardianTeal else WarningAmber
-                            )
+                    StatusBadge(
+                        text = when (trackingState) {
+                            TrackingState.TRACKING_ACTIVE -> "TRACKING ACTIVE"
+                            TrackingState.WAITING_FOR_LOCATION -> "ACQUIRING FIX"
+                            TrackingState.SYNC_PENDING -> "SYNC PENDING"
+                            TrackingState.GPS_PERMISSION_REQUIRED -> "PERMISSION REQ"
+                            TrackingState.GPS_DISABLED -> "GPS DISABLED"
+                            TrackingState.TRACKING_STOPPED -> "STOPPED"
+                        },
+                        containerColor = when (trackingState) {
+                            TrackingState.TRACKING_ACTIVE, TrackingState.SYNC_PENDING -> GuardianTealContainer
+                            TrackingState.WAITING_FOR_LOCATION -> LavenderPrimary
+                            TrackingState.GPS_PERMISSION_REQUIRED, TrackingState.GPS_DISABLED -> WarningAmberContainer
+                            TrackingState.TRACKING_STOPPED -> MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        contentColor = when (trackingState) {
+                            TrackingState.TRACKING_ACTIVE, TrackingState.SYNC_PENDING -> GuardianTeal
+                            TrackingState.WAITING_FOR_LOCATION -> PurpleDark
+                            TrackingState.GPS_PERMISSION_REQUIRED, TrackingState.GPS_DISABLED -> WarningAmber
+                            TrackingState.TRACKING_STOPPED -> Color.Gray
                         }
-                    }
+                    )
+                }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                    // Start / Stop Foreground Tracking Controls
+                Text(
+                    text = destination ?: "Active Destination",
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp),
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                val activeLiveEta = liveEtaResult
+                if (activeLiveEta != null) {
+                    val remMins = EtaCalculator.remainingMinutes(activeLiveEta.arrivalTimeMs, liveEtaClockMs)
+                    val arrLabel = EtaCalculator.formatArrivalTimestamp(activeLiveEta.arrivalTimeMs, liveEtaClockMs)
+                    Text(
+                        text = "Live ETA: $arrLabel • ${EtaCalculator.formatDurationMinutes(remMins.coerceAtLeast(1))} left • ${activeLiveEta.formattedDistance}",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        color = GuardianTeal,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Updated ${activeLiveEta.formattedCalculatedAt} • No live traffic • Planned: ${etaText ?: "—"} • Journey #$journeyId",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Text(
+                        text = "Expected Arrival: ${etaText ?: "Calculating..."} • Journey #$journeyId",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (liveEtaError != null && !isRefreshingLiveEta) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (!isServiceRunning) {
-                            Button(
-                                onClick = {
-                                    if (PermissionUtils.hasLocationPermission(context)) {
-                                        JourneyTrackingService.startService(
-                                            context = context,
-                                            journeyId = journeyId,
-                                            destination = destination ?: "Destination"
-                                        )
-                                    } else {
-                                        permissionLauncher.launch(PermissionUtils.REQUIRED_LOCATION_PERMISSIONS)
-                                    }
-                                },
-                                modifier = Modifier.weight(1f).height(46.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = PurplePrimary)
-                            ) {
-                                Icon(imageVector = Icons.Default.PlayArrow, contentDescription = "Start GPS")
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Start Real GPS Tracking", fontWeight = FontWeight.Bold)
-                            }
-                        } else {
-                            OutlinedButton(
-                                onClick = {
-                                    JourneyTrackingService.stopService(context)
-                                },
-                                modifier = Modifier.weight(1f).height(46.dp),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(imageVector = Icons.Default.Stop, contentDescription = "Stop GPS", tint = EmergencyRed)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Stop GPS Tracking", color = EmergencyRed, fontWeight = FontWeight.Bold)
-                            }
+                        Text(
+                            text = liveEtaError!!,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            color = WarningAmber,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = {
+                            lastEtaRefreshAtMs = 0L
+                            etaRefreshTrigger++
+                        }) {
+                            Text("Retry ETA", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
 
-            // 2.5 Optional Journey Delay Warning Banner
-            val delayInfo = delayStatus
-            if (delayInfo != null && delayInfo.isDelayed) {
-                Card(
+            // 2. Live GPS Telemetry Card
+            AppCard(
+                containerColor = LavenderSurface.copy(alpha = 0.5f),
+                borderColor = LavenderBorder,
+                internalPadding = 12.dp
+            ) {
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = WarningAmberContainer),
-                    border = CardDefaults.outlinedCardBorder().copy(
-                        brush = androidx.compose.ui.graphics.SolidColor(WarningAmber)
-                    )
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isServiceRunning) Icons.Default.GpsFixed else Icons.Default.GpsNotFixed,
+                            contentDescription = "GPS Fix",
+                            tint = PurplePrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Live Coordinates & Telemetry",
+                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = PurpleDark
+                        )
+                    }
+
+                    if (isServiceRunning) {
+                        StatusBadge(
+                            text = "Service ON",
+                            containerColor = GuardianTealContainer,
+                            contentColor = GuardianTeal
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                val loc = currentLiveFix
+                if (loc != null) {
+                    val latStr = String.format(Locale.US, "%.5f° %s", Math.abs(loc.latitude), if (loc.latitude >= 0) "N" else "S")
+                    val lngStr = String.format(Locale.US, "%.5f° %s", Math.abs(loc.longitude), if (loc.longitude >= 0) "E" else "W")
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text(text = "Coordinates", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(text = "$latStr, $lngStr", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), fontWeight = FontWeight.Bold)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(text = "Accuracy", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = "± ${loc.accuracy.toInt()} m",
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                fontWeight = FontWeight.Bold,
+                                color = if (loc.accuracy <= 25f) GuardianTeal else WarningAmber
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text(text = "Last GPS Fix", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+                            Text(text = timeFormat.format(Date(loc.timestamp)), style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), fontWeight = FontWeight.SemiBold)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(text = "Speed", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val speedKmH = loc.speed?.let { it * 3.6f } ?: 0f
+                            Text(text = "${String.format(Locale.US, "%.1f", speedKmH)} km/h", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                } else {
+                    Text(
+                        text = if (!hasLocationPerm) "Location permission required to stream real GPS coordinates."
+                        else if (!isGpsHardwareEnabled) "Device GPS is disabled. Please enable Location Services in Settings."
+                        else if (!isServiceRunning) "Foreground tracking service is currently stopped."
+                        else "Acquiring satellite GPS fix...",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (unsyncedCount == 0) Icons.Default.CloudDone else Icons.Default.CloudUpload,
+                            contentDescription = "Sync",
+                            tint = if (unsyncedCount == 0) GuardianTeal else WarningAmber,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (unsyncedCount == 0) "Telemetry Synced" else "Sync Pending ($unsyncedCount fixes)",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (unsyncedCount == 0) GuardianTeal else WarningAmber
+                        )
+                    }
+
+                    if (!isServiceRunning) {
+                        PrimaryButton(
+                            text = "Start GPS",
+                            icon = Icons.Default.PlayArrow,
+                            modifier = Modifier.width(140.dp),
+                            onClick = {
+                                if (PermissionUtils.hasLocationPermission(context)) {
+                                    JourneyTrackingService.startService(
+                                        context = context,
+                                        journeyId = journeyId,
+                                        destination = destination ?: "Destination"
+                                    )
+                                } else {
+                                    permissionLauncher.launch(PermissionUtils.REQUIRED_LOCATION_PERMISSIONS)
+                                }
+                            }
+                        )
+                    } else {
+                        SecondaryButton(
+                            text = "Pause GPS",
+                            icon = Icons.Default.Stop,
+                            contentColor = EmergencyRed,
+                            borderColor = EmergencyRed.copy(alpha = 0.5f),
+                            modifier = Modifier.width(130.dp),
+                            onClick = {
+                                JourneyTrackingService.stopService(context)
+                            }
+                        )
+                    }
+                }
+            }
+
+            // 2.5 Journey Delay Banner
+            val delayInfo = delayStatus
+            if (delayInfo != null && delayInfo.isDelayed) {
+                AppCard(
+                    containerColor = WarningAmberContainer,
+                    borderColor = WarningAmber,
+                    internalPadding = 12.dp
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Default.Warning,
                             contentDescription = "Delay Alert",
                             tint = WarningAmber,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
                                 text = "JOURNEY DELAY DETECTED",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp),
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF7A4A00)
                             )
                             Text(
-                                text = "Trip has exceeded expected arrival by ${delayInfo.minutesDelayed} mins. Check-in intervals adaptively shortened to 5 minutes.",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = "Trip has exceeded expected arrival by ${delayInfo.minutesDelayed} mins. Adaptive check-in interval shortened.",
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                                 color = Color(0xFF5A3500)
                             )
                         }
@@ -542,303 +709,192 @@ fun ActiveJourneyScreen(
             // 2.7 Route Deviation & Unexpected Stop Safety Events
             activeSafetyEvents.forEach { event ->
                 val isDeviation = event.eventType == "ROUTE_DEVIATION"
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isDeviation) WarningAmberContainer else LavenderSurface
-                    ),
-                    border = CardDefaults.outlinedCardBorder().copy(
-                        brush = androidx.compose.ui.graphics.SolidColor(
-                            if (isDeviation) WarningAmber else PurplePrimary
-                        )
-                    )
+                AppCard(
+                    containerColor = if (isDeviation) WarningAmberContainer else LavenderSurface,
+                    borderColor = if (isDeviation) WarningAmber else PurplePrimary,
+                    internalPadding = 12.dp
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = if (isDeviation) Icons.Default.Navigation else Icons.Default.Warning,
-                                    contentDescription = "Safety Alert",
-                                    tint = if (isDeviation) WarningAmber else PurplePrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = if (isDeviation) Icons.Default.Navigation else Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = if (isDeviation) WarningAmber else PurplePrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = if (isDeviation) "ROUTE DEVIATION DETECTED" else "UNEXPECTED STOP DETECTED",
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp),
                                     fontWeight = FontWeight.Bold,
                                     color = if (isDeviation) Color(0xFF7A4A00) else PurpleDark
                                 )
-                            }
-
-                            Surface(
-                                color = if (event.status == "ACKNOWLEDGED") GuardianTealContainer else Color(0xFFFFEBEE),
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
                                 Text(
-                                    text = event.status,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (event.status == "ACKNOWLEDGED") GuardianTeal else EmergencyRed,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    text = event.triggerReason,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        Text(
-                            text = event.triggerReason,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF333333)
-                        )
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (event.status != "ACKNOWLEDGED") {
-                                OutlinedButton(
-                                    onClick = {
-                                        scope.launch {
-                                            app.safetyEventRepository.acknowledgeEvent(journeyId, event.id)
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f).height(40.dp),
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Text("Acknowledge", style = MaterialTheme.typography.labelMedium)
+                            SecondaryButton(
+                                text = "Acknowledge",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    scope.launch {
+                                        app.safetyEventRepository.acknowledgeEvent(journeyId, event.id)
+                                    }
                                 }
-                            }
-
-                            Button(
+                            )
+                            PrimaryButton(
+                                text = "Mark Safe",
+                                containerColor = GuardianTeal,
+                                modifier = Modifier.weight(1f),
                                 onClick = {
                                     scope.launch {
                                         app.safetyEventRepository.resolveEvent(
                                             journeyId = journeyId,
                                             localEventId = event.id,
-                                            notes = if (isDeviation) "Taking alternate route" else "Expected pause / traffic"
+                                            notes = "Confirmed expected detour/stop by traveler"
                                         )
                                     }
-                                },
-                                modifier = Modifier.weight(1f).height(40.dp),
-                                shape = RoundedCornerShape(8.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = GuardianTeal)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = "Safe",
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("I'm OK / Expected", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                            }
+                                }
+                            )
                         }
                     }
                 }
             }
 
             // 3. Adaptive Safety Check-In Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = LavenderSurface),
-                border = CardDefaults.outlinedCardBorder().copy(
-                    brush = androidx.compose.ui.graphics.SolidColor(PurplePrimary)
-                )
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp)
+            AppCard(internalPadding = 14.dp) {
+                val curCheckIn = latestCheckIn
+                val isConfirmed = curCheckIn?.status == "CONFIRMED_SAFE" || curCheckIn?.status == "CONFIRMED"
+                val isMissed = curCheckIn?.status == "MISSED"
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Security,
-                                contentDescription = "Safety Check-In",
-                                tint = PurplePrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Adaptive Safety Check-In",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = PurpleDark
-                            )
+                    Text(
+                        text = "Adaptive Safety Check-In",
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
+                        fontWeight = FontWeight.Bold
+                    )
+                    StatusBadge(
+                        text = curCheckIn?.status ?: "STANDBY",
+                        containerColor = when {
+                            isConfirmed -> GuardianTealContainer
+                            isMissed -> EmergencyRedContainer
+                            else -> LavenderSurface
+                        },
+                        contentColor = when {
+                            isConfirmed -> GuardianTeal
+                            isMissed -> EmergencyRed
+                            else -> PurpleDark
                         }
+                    )
+                }
 
-                        val chkStatus = latestCheckIn?.status ?: "PENDING"
-                        Surface(
-                            color = when (chkStatus) {
-                                "CONFIRMED_SAFE" -> GuardianTealContainer
-                                "MISSED" -> Color(0xFFFFEBEE)
-                                else -> LavenderPrimary
-                            },
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Text(
-                                text = when (chkStatus) {
-                                    "CONFIRMED_SAFE" -> "CONFIRMED SAFE"
-                                    "MISSED" -> "CHECK-IN MISSED"
-                                    else -> "SCHEDULED"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = when (chkStatus) {
-                                    "CONFIRMED_SAFE" -> GuardianTeal
-                                    "MISSED" -> EmergencyRed
-                                    else -> PurpleDark
-                                },
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
+                Spacer(modifier = Modifier.height(8.dp))
 
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    val curCheckIn = latestCheckIn
-                    if (curCheckIn != null) {
-                        val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
-                        val schedTimeStr = timeFmt.format(Date(curCheckIn.scheduledAt))
-
-                        when (curCheckIn.status) {
-                            "CONFIRMED_SAFE" -> {
-                                val respTimeStr = curCheckIn.respondedAt?.let { timeFmt.format(Date(it)) } ?: schedTimeStr
-                                Text(
-                                    text = "Safety confirmed at $respTimeStr. Guardians notified.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = GuardianTeal,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Button(
-                                    onClick = {
-                                        scope.launch {
-                                            app.checkInRepository.scheduleNextCheckIn(context, journeyId, intervalMinutes = 15)
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth().height(46.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = PurplePrimary)
-                                ) {
-                                    Text("Schedule Next Routine Check-In", fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            "MISSED" -> {
-                                Text(
-                                    text = "Deadline expired without confirmation. Please check in immediately.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = EmergencyRed,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Button(
-                                    onClick = {
-                                        scope.launch {
-                                            app.checkInRepository.confirmSafety(journeyId, curCheckIn.id)
-                                            app.checkInRepository.scheduleNextCheckIn(context, journeyId, intervalMinutes = 15)
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = GuardianTeal)
-                                ) {
-                                    Icon(imageVector = Icons.Default.CheckCircle, contentDescription = "Confirm Safe")
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("I Am Safe (Re-confirm)", fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            else -> {
-                                val mins = countdownSeconds / 60
-                                val secs = countdownSeconds % 60
-                                val countdownFmt = String.format(Locale.US, "%02d:%02d", mins, secs)
-
-                                Text(
-                                    text = "Routine check-in scheduled around $schedTimeStr",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "Countdown to deadline: $countdownFmt remaining",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (countdownSeconds <= 60L) EmergencyRed else PurpleDark
-                                )
-
-                                Spacer(modifier = Modifier.height(12.dp))
-
-                                Button(
-                                    onClick = {
-                                        scope.launch {
-                                            app.checkInRepository.confirmSafety(journeyId, curCheckIn.id)
-                                            app.checkInRepository.scheduleNextCheckIn(context, journeyId, intervalMinutes = 15)
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = GuardianTeal)
-                                ) {
-                                    Icon(imageVector = Icons.Default.CheckCircle, contentDescription = "Confirm Safe")
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "I Am Safe (Confirm)",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
-                                }
-                            }
-                        }
-
+                if (curCheckIn != null) {
+                    if (curCheckIn.status == "SCHEDULED" || curCheckIn.status == "REMINDED") {
+                        Text(
+                            text = "Confirm your safety before the check-in deadline expires.",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Spacer(modifier = Modifier.height(10.dp))
-
-                        // Offline sync badge
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = if (curCheckIn.syncStatus == "PENDING") "Local Queue (Sync Pending)" else "Synced with JOURNEX Cloud",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (curCheckIn.syncStatus == "PENDING") WarningAmber else GuardianTeal
+                                text = "Time remaining to confirm:",
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp)
                             )
-                            if (unsyncedCheckInCount > 0) {
-                                Text(
-                                    text = "$unsyncedCheckInCount pending action(s)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            StatusBadge(
+                                text = "${countdownSeconds}s",
+                                containerColor = if (countdownSeconds <= 60) EmergencyRedContainer else LavenderPrimary,
+                                contentColor = if (countdownSeconds <= 60) EmergencyRed else PurpleDark
+                            )
                         }
-                    } else {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        PrimaryButton(
+                            text = "I Am Safe — Confirm Check-In",
+                            icon = Icons.Default.CheckCircle,
+                            containerColor = GuardianTeal,
+                            onClick = {
+                                scope.launch {
+                                    val result = app.checkInRepository.confirmSafety(
+                                        journeyId = journeyId,
+                                        checkInId = curCheckIn.id
+                                    )
+                                    CheckInNotificationManager.cancelNotification(context)
+                                    if (result?.status == "CONFIRMED_SAFE") {
+                                        val isHighRisk = latestRiskAnalysis?.riskCategory in listOf("HIGH", "CRITICAL")
+                                        val nextInterval = if (delayStatus?.isDelayed == true || isHighRisk) 5 else 10
+                                        app.checkInRepository.scheduleNextCheckIn(
+                                            context = context,
+                                            journeyId = journeyId,
+                                            intervalMinutes = nextInterval,
+                                            gracePeriodMinutes = 6
+                                        )
+                                        snackbarHostState.showSnackbar("Check-in confirmed. Next check-in scheduled in $nextInterval mins.")
+                                    }
+                                }
+                            }
+                        )
+                    } else if (isMissed) {
                         Text(
-                            text = "Initializing next adaptive safety check-in...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "A safety check-in deadline passed without confirmation. Please schedule a new check-in or trigger SOS if you need help.",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                            color = EmergencyRed
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        PrimaryButton(
+                            text = "Schedule Immediate Safety Check-In",
+                            icon = Icons.Default.CheckCircle,
+                            containerColor = PurplePrimary,
+                            onClick = {
+                                scope.launch {
+                                    app.checkInRepository.scheduleNextCheckIn(
+                                        context = context,
+                                        journeyId = journeyId,
+                                        intervalMinutes = 5,
+                                        gracePeriodMinutes = 6
+                                    )
+                                    snackbarHostState.showSnackbar("New safety check-in scheduled.")
+                                }
+                            }
+                        )
+                    } else if (isConfirmed) {
+                        StatusBadge(
+                            text = "Check-in verified safely.",
+                            containerColor = GuardianTealContainer,
+                            contentColor = GuardianTeal
                         )
                     }
                 }
             }
 
-            // 4. AI/ML-Based Risk Analysis (Random Forest)
+            // 4. Explainable ML Risk Analysis Card (Random Forest)
             val currentRisk = latestRiskAnalysis
             val riskCat = currentRisk?.riskCategory ?: "LOW"
             val riskScore = currentRisk?.riskScore ?: 0.05f
-            val isInsufficient = currentRisk == null || currentRisk.isInsufficientData
+            val factors = remember(currentRisk?.contributingFactorsJson) {
+                currentRisk?.let { app.riskAnalysisRepository.parseContributingFactors(it.contributingFactorsJson) }
+                    ?: emptyList()
+            }
 
             val categoryColor = when (riskCat) {
                 "LOW" -> GuardianTeal
@@ -855,481 +911,353 @@ fun ActiveJourneyScreen(
                 else -> GuardianTealContainer
             }
 
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = LavenderSurface),
-                border = CardDefaults.outlinedCardBorder().copy(
-                    brush = androidx.compose.ui.graphics.SolidColor(
-                        if (riskCat in listOf("HIGH", "CRITICAL")) categoryColor else PurplePrimary
-                    )
-                )
+            AppCard(
+                containerColor = LavenderSurface.copy(alpha = 0.5f),
+                borderColor = if (riskCat in listOf("HIGH", "CRITICAL")) categoryColor else LavenderBorder,
+                internalPadding = 12.dp
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Header row
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Analytics,
-                                contentDescription = "AI Risk",
-                                tint = PurplePrimary,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = "AI Journey Risk Assessment",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PurpleDark
-                                )
-                                Text(
-                                    text = "Model: ${currentRisk?.modelVersion ?: "1.0.0-rf"} (Random Forest)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        Surface(
-                            color = categoryContainerColor,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = "$riskCat RISK",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = categoryColor,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Score bar & percentage
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Calculated Risk Score",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "${(riskScore * 100).toInt()}% (${String.format(Locale.US, "%.2f", riskScore)})",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = categoryColor
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    LinearProgressIndicator(
-                        progress = { riskScore.coerceIn(0f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(4.dp)),
-                        color = categoryColor,
-                        trackColor = LavenderBorder
-                    )
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Contributing Factors Section
-                    Text(
-                        text = "Key Contributing Factors",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = PurpleDark
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    if (isInsufficient) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(LavenderPrimary.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Info,
-                                contentDescription = "Info",
-                                tint = PurplePrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Collecting journey telemetry... Risk analysis updates as GPS fixes and check-in responses arrive.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    } else {
-                        val factors = currentRisk?.contributingFactorsJson?.let {
-                            app.riskAnalysisRepository.parseContributingFactors(it)
-                        } ?: emptyList()
-
-                        if (factors.isEmpty()) {
-                            Text(
-                                text = "• Normal travel progress. No anomalous risk indicators detected.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            factors.forEach { factor ->
-                                val impactColor = when (factor.impact) {
-                                    "CRITICAL" -> EmergencyRed
-                                    "HIGH" -> Color(0xFFE65100)
-                                    "MODERATE" -> WarningAmber
-                                    "POSITIVE" -> GuardianTeal
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 3.dp),
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    Text(
-                                        text = "•",
-                                        fontWeight = FontWeight.Bold,
-                                        color = impactColor,
-                                        modifier = Modifier.padding(end = 6.dp)
-                                    )
-                                    Column {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                text = factor.factor,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = PurpleDark
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Surface(
-                                                color = impactColor.copy(alpha = 0.15f),
-                                                shape = RoundedCornerShape(4.dp)
-                                            ) {
-                                                Text(
-                                                    text = factor.impact,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = impactColor,
-                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            text = factor.description,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Re-Evaluate Button
-                    OutlinedButton(
-                        onClick = {
-                            if (!isEvaluatingRisk) {
-                                isEvaluatingRisk = true
-                                scope.launch {
-                                    app.riskAnalysisRepository.requestRiskAnalysis(journeyId, forceRecompute = true)
-                                    isEvaluatingRisk = false
-                                }
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(42.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        enabled = !isEvaluatingRisk
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Re-Evaluate",
+                            imageVector = Icons.Default.Analytics,
+                            contentDescription = "ML Risk",
                             tint = PurplePrimary,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (isEvaluatingRisk) "Evaluating Risk Model..." else "Re-Evaluate Risk",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = PurplePrimary
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // Safety & Transparency Disclaimer
-                    Text(
-                        text = "Disclaimer: Algorithmic risk evaluation based on journey telemetry. Does not replace personal safety judgment or predict crime.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        fontSize = 10.sp,
-                        lineHeight = 13.sp
-                    )
-                }
-            }
-
-            // 5. Active Emergency & Multi-Level Escalation Monitor Card
-            if (activeEmergency != null) {
-                val emergency = activeEmergency!!
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = EmergencyRedContainer),
-                    border = CardDefaults.outlinedCardBorder().copy(
-                        brush = androidx.compose.ui.graphics.SolidColor(EmergencyRed)
-                    )
-                ) {
-                    Column(modifier = Modifier.padding(18.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Warning,
-                                    contentDescription = "Active Emergency",
-                                    tint = EmergencyRed,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "EMERGENCY ACTIVE",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = EmergencyRedDark
-                                )
-                            }
-                            Surface(
-                                color = EmergencyRed,
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    text = "LEVEL ${emergency.currentEscalationLevel} OF ${emergency.maxEscalationLevel}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        Text(
-                            text = "Trigger Type: ${emergency.triggerType.replace('_', ' ')}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = EmergencyRedDark
-                        )
-
-                        if (emergency.latitude != null && emergency.longitude != null) {
-                            Text(
-                                text = "Dispatched Location: ${String.format(Locale.US, "%.5f", emergency.latitude)}, ${String.format(Locale.US, "%.5f", emergency.longitude)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        Text(
-                            text = "Guardian Notification Status:",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = "ML Journey Risk Assessment",
+                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp),
                             fontWeight = FontWeight.Bold,
                             color = PurpleDark
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
+                    }
 
-                        if (dispatches.isEmpty()) {
-                            Text(
-                                text = "• Dispatches recorded in emergency queue (SMS pending)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            dispatches.forEach { dispatch ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 3.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column {
-                                        Text(
-                                            text = "${dispatch.contactName} (${dispatch.contactPhone})",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = "Escalation Level ${dispatch.escalationLevel} • ${dispatch.channel}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                    StatusBadge(
+                        text = "$riskCat RISK",
+                        containerColor = categoryContainerColor,
+                        contentColor = categoryColor
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Telemetry Risk Score (${currentRisk?.modelVersion ?: "1.0.0-rf"})",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "${(riskScore * 100).toInt()}% (${String.format(Locale.US, "%.2f", riskScore)})",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = categoryColor
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                LinearProgressIndicator(
+                    progress = { riskScore.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp)),
+                    color = categoryColor,
+                    trackColor = LavenderBorder
+                )
+
+                if (factors.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Contributing Factors:",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = PurpleDark
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        factors.forEach { f ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = f.factor,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = f.description,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                StatusBadge(
+                                    text = f.impact,
+                                    containerColor = when (f.impact) {
+                                        "CRITICAL" -> EmergencyRedContainer
+                                        "HIGH", "MODERATE" -> WarningAmberContainer
+                                        "POSITIVE" -> GuardianTealContainer
+                                        else -> LavenderSurface
+                                    },
+                                    contentColor = when (f.impact) {
+                                        "CRITICAL" -> EmergencyRed
+                                        "HIGH", "MODERATE" -> WarningAmber
+                                        "POSITIVE" -> GuardianTeal
+                                        else -> PurpleDark
                                     }
-                                    Surface(
-                                        color = if (dispatch.status == "DELIVERED") GuardianTealContainer else WarningAmberContainer,
-                                        shape = RoundedCornerShape(4.dp)
-                                    ) {
-                                        Text(
-                                            text = dispatch.status,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (dispatch.status == "DELIVERED") GuardianTeal else Color(0xFFB78103),
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Evaluates route deviation, unexpected stops, delays, and check-in telemetry only. Does not predict crimes.",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    SecondaryButton(
+                        text = if (isEvaluatingRisk) "Evaluating..." else "Re-Evaluate Risk",
+                        icon = Icons.Default.Refresh,
+                        enabled = !isEvaluatingRisk,
+                        modifier = Modifier.width(170.dp),
+                        onClick = {
+                            scope.launch {
+                                isEvaluatingRisk = true
+                                val res = app.riskAnalysisRepository.requestRiskAnalysis(journeyId, forceRecompute = true)
+                                isEvaluatingRisk = false
+                                res.onFailure { err ->
+                                    snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to evaluate risk.")
                                 }
                             }
                         }
+                    )
+                }
+            }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+            // 5. Active Emergency Escalation Monitor
+            val emergency = activeEmergency
+            if (emergency != null) {
+                AppCard(
+                    containerColor = EmergencyRedContainer.copy(alpha = 0.5f),
+                    borderColor = EmergencyRed,
+                    internalPadding = 12.dp
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = "Active Emergency",
+                            tint = EmergencyRed,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "EMERGENCY SOS ${emergency.status}",
+                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp),
+                                fontWeight = FontWeight.Bold,
+                                color = EmergencyRed
+                            )
+                            Text(
+                                text = "Escalation Level ${emergency.currentEscalationLevel} of ${emergency.maxEscalationLevel} • ${
+                                    if (emergency.syncStatus == "SYNCED") "Synced with server" else "Queued offline (${emergency.syncStatus})"
+                                }",
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        StatusBadge(
+                            text = emergency.status,
+                            containerColor = EmergencyRed,
+                            contentColor = Color.White
+                        )
+                    }
 
-                        // Action Buttons: I Am Safe, Escalate, Call Guardian
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = { showCancelEmergencyDialog = true },
-                                modifier = Modifier.weight(1f).height(44.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = GuardianTeal),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("I Am Safe", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    if (dispatches.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            dispatches.forEach { d ->
+                                val isMock = d.status == "MOCK_LOGGED" || (d.providerMessageId?.startsWith("mock_sms_") == true)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "L${d.escalationLevel}: ${d.contactName}",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = UiMessageMapper.mapEmergencyDispatchStatus(d.status, isMock),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = if (d.status.contains("FAIL")) EmergencyRed else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
+                        }
+                    }
 
-                            if (emergency.currentEscalationLevel < emergency.maxEscalationLevel) {
-                                OutlinedButton(
-                                    onClick = {
-                                        scope.launch {
-                                            app.emergencyRepository.escalateEmergency(emergency.id, emergency.serverEventId)
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PrimaryButton(
+                            text = "I Am Safe",
+                            containerColor = GuardianTeal,
+                            modifier = Modifier.weight(1f),
+                            onClick = { showCancelEmergencyDialog = true }
+                        )
+
+                        if (emergency.currentEscalationLevel < emergency.maxEscalationLevel) {
+                            SecondaryButton(
+                                text = "Escalate",
+                                contentColor = EmergencyRedDark,
+                                borderColor = EmergencyRed.copy(alpha = 0.5f),
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    scope.launch {
+                                        val escRes = app.emergencyRepository.escalateEmergency(emergency.id, emergency.serverEventId)
+                                        escRes.onFailure { err ->
+                                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Escalation failed.")
                                         }
-                                    },
-                                    modifier = Modifier.weight(1f).height(44.dp),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Text("Escalate Level", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = EmergencyRedDark)
+                                    }
                                 }
-                            }
+                            )
+                        }
 
-                            if (dispatches.isNotEmpty()) {
-                                val primaryPhone = dispatches.first().contactPhone
-                                OutlinedButton(
-                                    onClick = {
-                                        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$primaryPhone"))
-                                        context.startActivity(intent)
-                                    },
-                                    modifier = Modifier.weight(1f).height(44.dp),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Icon(Icons.Default.Phone, contentDescription = null, modifier = Modifier.size(16.dp), tint = PurpleDark)
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Call", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = PurpleDark)
+                        if (dispatches.isNotEmpty()) {
+                            val primaryPhone = dispatches.first().contactPhone
+                            SecondaryButton(
+                                text = "Dial",
+                                icon = Icons.Default.Phone,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$primaryPhone"))
+                                    context.startActivity(intent)
                                 }
-                            }
+                            )
                         }
                     }
                 }
             }
 
-            // 6. SOS Emergency Button (5-second countdown with instant touch response)
+            // 6. SOS Emergency Button
             SosEmergencyButton(
                 onEmergencyTriggered = {
                     scope.launch {
-                        app.emergencyRepository.triggerEmergencySos(
+                        val res = app.emergencyRepository.triggerEmergencySos(
                             journeyId = journeyId,
                             triggerType = "MANUAL_SOS",
                             latitude = currentLiveFix?.latitude,
                             longitude = currentLiveFix?.longitude,
                             accuracy = currentLiveFix?.accuracy
                         )
+                        res.onSuccess { ev ->
+                            val msg = if (ev.syncStatus == "SYNCED") {
+                                "Emergency event recorded on server. Check delivery status per contact."
+                            } else {
+                                "OFFLINE — SOS NOT YET DELIVERED. Queued locally and will retry when connected."
+                            }
+                            snackbarHostState.showSnackbar(msg)
+                        }.onFailure { err ->
+                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Emergency trigger failed — alert not delivered.")
+                        }
                     }
-                    onTriggerSos()
                 }
             )
 
             // 7. Discreet Silent Safety Alert
-            OutlinedButton(
+            SecondaryButton(
+                text = "Discreet Silent Alert (No Sirens)",
+                icon = Icons.AutoMirrored.Filled.VolumeOff,
                 onClick = {
                     scope.launch {
-                        app.emergencyRepository.triggerEmergencySos(
+                        val res = app.emergencyRepository.triggerEmergencySos(
                             journeyId = journeyId,
                             triggerType = "SILENT_ALERT",
                             latitude = currentLiveFix?.latitude,
                             longitude = currentLiveFix?.longitude,
                             accuracy = currentLiveFix?.accuracy
                         )
+                        res.onSuccess { ev ->
+                            val msg = if (ev.syncStatus == "SYNCED") {
+                                "Silent safety alert recorded on server."
+                            } else {
+                                "OFFLINE — Silent alert queued locally (NOT yet delivered). Will sync when connected."
+                            }
+                            snackbarHostState.showSnackbar(msg)
+                        }.onFailure { err ->
+                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Silent alert was not delivered.")
+                        }
                     }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.VolumeOff,
-                    contentDescription = "Silent Alert",
-                    tint = PurplePrimary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Discreet Silent Alert (No Sirens)",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = PurplePrimary
-                )
-            }
+                }
+            )
 
             // 8. Arrived Safely End Journey Button
-            Button(
+            PrimaryButton(
+                text = if (isEndingJourney) "Completing Journey..." else "End Journey (Arrived Safely)",
+                icon = Icons.Default.CheckCircle,
+                containerColor = GuardianTeal,
+                isLoading = isEndingJourney,
+                enabled = !isEndingJourney,
                 onClick = {
-                    JourneyTrackingService.stopService(context)
-                    onEndJourney()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Text(
-                    text = "End Journey (Arrived Safely)",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+                    scope.launch {
+                        isEndingJourney = true
+                        JourneyTrackingService.stopService(context)
+                        CheckInNotificationManager.cancelNotification(context)
+                        CheckInNotificationManager.cancelCheckInAlarm(context)
+                        val res = onCompleteJourney(journeyId, privacyPrefs.isIncognitoJourneyMode())
+                        isEndingJourney = false
+                        res.onSuccess {
+                            onJourneyFinished()
+                        }.onFailure { err ->
+                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Unable to complete journey.")
+                        }
+                    }
+                }
+            )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            // 9. Cancel Journey Button
+            SecondaryButton(
+                text = "Cancel Journey",
+                icon = Icons.Default.Cancel,
+                contentColor = EmergencyRed,
+                borderColor = EmergencyRed.copy(alpha = 0.4f),
+                enabled = !isEndingJourney,
+                onClick = { showCancelJourneyDialog = true }
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
         }
     }
 
@@ -1343,13 +1271,16 @@ fun ActiveJourneyScreen(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = "Confirm Safe",
                     tint = GuardianTeal,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(32.dp)
                 )
             },
-            title = { Text("Confirm You Are Safe") },
-            text = { Text("This will cancel the active emergency alert and send safe confirmation notices to all contacted guardians.") },
+            title = { Text("Confirm You Are Safe", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
+            text = { Text("This will cancel the active emergency alert and send safe confirmation notices to contacted guardians.", style = MaterialTheme.typography.bodySmall) },
             confirmButton = {
-                Button(
+                PrimaryButton(
+                    text = "Confirm Safe",
+                    containerColor = GuardianTeal,
+                    modifier = Modifier.width(130.dp),
                     onClick = {
                         showCancelEmergencyDialog = false
                         scope.launch {
@@ -1359,11 +1290,8 @@ fun ActiveJourneyScreen(
                                 cancellationReason = "Traveler confirmed safe via app"
                             )
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = GuardianTeal)
-                ) {
-                    Text("Confirm Safe", color = Color.White, fontWeight = FontWeight.Bold)
-                }
+                    }
+                )
             },
             dismissButton = {
                 TextButton(onClick = { showCancelEmergencyDialog = false }) {
@@ -1373,11 +1301,46 @@ fun ActiveJourneyScreen(
         )
     }
 
+    if (showCancelJourneyDialog) {
+        AlertDialog(
+            onDismissRequest = { showCancelJourneyDialog = false },
+            title = { Text("Cancel Active Journey?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
+            text = { Text("This stops GPS tracking and marks the journey as cancelled on the server.", style = MaterialTheme.typography.bodySmall) },
+            confirmButton = {
+                PrimaryButton(
+                    text = "Cancel Trip",
+                    containerColor = EmergencyRed,
+                    modifier = Modifier.width(130.dp),
+                    onClick = {
+                        showCancelJourneyDialog = false
+                        scope.launch {
+                            isEndingJourney = true
+                            JourneyTrackingService.stopService(context)
+                            CheckInNotificationManager.cancelNotification(context)
+                            CheckInNotificationManager.cancelCheckInAlarm(context)
+                            val res = onCancelJourney(journeyId, "Cancelled by traveler")
+                            isEndingJourney = false
+                            res.onSuccess { onJourneyFinished() }
+                                .onFailure { err ->
+                                    snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to cancel journey.")
+                                }
+                        }
+                    }
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showCancelJourneyDialog = false }) {
+                    Text("Keep Monitoring")
+                }
+            }
+        )
+    }
+
     if (showExitDialog) {
         AlertDialog(
             onDismissRequest = { showExitDialog = false },
-            title = { Text("Leave Live Monitoring Screen?") },
-            text = { Text("Your journey monitoring and foreground GPS service will continue in the background. Return to Dashboard?") },
+            title = { Text("Leave Live Monitoring Screen?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
+            text = { Text("Your journey monitoring and foreground GPS service will continue running in the background. Return to Dashboard?", style = MaterialTheme.typography.bodySmall) },
             confirmButton = {
                 TextButton(
                     onClick = {

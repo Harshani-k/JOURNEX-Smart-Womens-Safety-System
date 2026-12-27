@@ -14,7 +14,7 @@ FORBIDDEN_JOURNEY_KEYS = {
 
 def validate_registration_payload(data: Any) -> Tuple[bool, Optional[str], Optional[Dict[str, str]]]:
     """
-    Validates user registration input.
+    Validates user registration input according to strict JOURNEX security rules.
     Returns: (is_valid, error_message, cleaned_dict)
     """
     if not isinstance(data, dict):
@@ -25,64 +25,125 @@ def validate_registration_payload(data: Any) -> Tuple[bool, Optional[str], Optio
     phone_number = data.get("phone_number")
     password = data.get("password")
 
-    # Full Name Validation
+    # Full Name Validation (2 to 60 characters, rejecting numbers-only or whitespace)
     if not full_name or not isinstance(full_name, str) or len(full_name.strip()) < 2:
-        return False, "Full name is required and must be at least 2 characters.", None
-    if len(full_name.strip()) > 100:
-        return False, "Full name cannot exceed 100 characters.", None
+        return False, "Please enter a valid full name.", None
+    if len(full_name.strip()) > 60:
+        return False, "Please enter a valid full name.", None
+    if full_name.strip().replace(" ", "").isdigit():
+        return False, "Please enter a valid full name.", None
 
     # Email Validation
-    if not email or not isinstance(email, str):
-        return False, "Valid email address is required.", None
+    if not email or not isinstance(email, str) or not email.strip():
+        return False, "Email address is required.", None
     email_clean = email.strip().lower()
-    if not EMAIL_REGEX.match(email_clean) or len(email_clean) > 120:
-        return False, "Please provide a valid email address.", None
+    if not EMAIL_REGEX.match(email_clean) or len(email_clean) > 254:
+        return False, "Please enter a valid email address.", None
 
-    # Phone Number Validation
-    if not phone_number or not isinstance(phone_number, str):
-        return False, "Phone number is required.", None
-    phone_clean = phone_number.strip().replace(" ", "").replace("-", "")
-    if not PHONE_REGEX.match(phone_clean):
-        return False, "Phone number must contain 10 to 15 digits (optional leading +).", None
+    # Mobile Number Validation (Indian 10-digit mobile number, optional +91 supported)
+    if not phone_number or not isinstance(phone_number, str) or not phone_number.strip():
+        return False, "Mobile number is required.", None
+    raw_phone = phone_number.strip().replace(" ", "").replace("-", "")
+    if raw_phone.startswith("+91"):
+        digits_only = raw_phone[3:]
+    elif raw_phone.startswith("91") and len(raw_phone) == 12:
+        digits_only = raw_phone[2:]
+    elif raw_phone.startswith("+"):
+        digits_only = raw_phone[1:]
+    else:
+        digits_only = raw_phone
 
-    # Password Strength Validation
-    if not password or not isinstance(password, str):
-        return False, "Password is required.", None
-    if len(password) < 8:
-        return False, "Password must be at least 8 characters in length.", None
-    if not any(char.isalpha() for char in password):
-        return False, "Password must contain at least one letter.", None
-    if not any(char.isdigit() for char in password):
-        return False, "Password must contain at least one numeric digit.", None
+    if len(digits_only) != 10 or not digits_only.isdigit():
+        return False, "Please enter a valid 10-digit mobile number.", None
+    phone_clean = f"+91{digits_only}"
+
+    # Password Strength Validation (min 8, max 64, letter and digit)
+    if not password or not isinstance(password, str) or not password.strip():
+        return False, "Please create a password.", None
+    if len(password) < 8 or len(password) > 64:
+        return False, "Password must contain at least 8 characters, including uppercase, lowercase, number and special character.", None
+    
+    has_alpha = any(c.isalpha() for c in password)
+    has_digit = any(c.isdigit() for c in password)
+
+    if not (has_alpha and has_digit):
+        return False, "Password must contain at least 8 characters, including uppercase, lowercase, number and special character.", None
+
+    # Role Validation (Optional, defaults to USER)
+    role = data.get("role", "USER")
+    if not role or not isinstance(role, str) or role.strip().upper() not in ("USER", "PARENT"):
+        return False, "Please select User or Parent.", None
+    role_clean = role.strip().upper()
 
     cleaned_data = {
         "full_name": full_name.strip(),
         "email": email_clean,
         "phone_number": phone_clean,
-        "password": password
+        "password": password,
+        "role": role_clean
     }
     return True, None, cleaned_data
 
 def validate_login_payload(data: Any) -> Tuple[bool, Optional[str], Optional[Dict[str, str]]]:
     """
-    Validates user login input.
+    Validates user/parent login input with user-friendly error messages.
     Returns: (is_valid, error_message, cleaned_dict)
     """
     if not isinstance(data, dict):
         return False, "Request payload must be a JSON object.", None
 
-    email = data.get("email")
+    identifier = data.get("email") or data.get("phone_number") or data.get("identifier")
     password = data.get("password")
+    role = data.get("role") or data.get("expected_role")
 
-    if not email or not isinstance(email, str) or not email.strip():
-        return False, "Email address is required.", None
+    if not identifier or not isinstance(identifier, str) or not identifier.strip():
+        return False, "Please enter your email address or mobile number.", None
 
-    if not password or not isinstance(password, str):
-        return False, "Password is required.", None
+    raw_identifier = identifier.strip()
+    if "@" in raw_identifier:
+        clean_email = raw_identifier.lower()
+        if not EMAIL_REGEX.match(clean_email) or len(clean_email) > 254:
+            return False, "Please enter a valid email address.", None
+        lookup_identifier = clean_email
+    else:
+        clean_digits = raw_identifier.replace(" ", "").replace("-", "")
+        if clean_digits.startswith("+91"):
+            clean_digits = clean_digits[3:]
+        elif clean_digits.startswith("+"):
+            clean_digits = clean_digits[1:]
+        if len(clean_digits) != 10 or not clean_digits.isdigit():
+            return False, "Please enter a valid mobile number.", None
+        lookup_identifier = f"+91{clean_digits}"
+
+    if not password or not isinstance(password, str) or not password.strip():
+        return False, "Please enter your password.", None
+
+    cleaned: Dict[str, Any] = {
+        "email": lookup_identifier,
+        "password": password
+    }
+
+    if role:
+        if not isinstance(role, str) or role.strip().upper() not in ("USER", "PARENT"):
+            return False, "This account cannot be used for this login option.", None
+        cleaned["role"] = role.strip().upper()
+
+    return True, None, cleaned
+
+def validate_parent_link_payload(data: Any) -> Tuple[bool, Optional[str], Optional[Dict[str, str]]]:
+    """
+    Validates parent invitation link payload.
+    Requires invite_code.
+    """
+    if not isinstance(data, dict):
+        return False, "Request payload must be a JSON object.", None
+
+    invite_code = data.get("invite_code")
+    if not invite_code or not isinstance(invite_code, str) or len(invite_code.strip()) < 4:
+        return False, "A valid invitation code (at least 4 characters) is required.", None
 
     return True, None, {
-        "email": email.strip().lower(),
-        "password": password
+        "invite_code": invite_code.strip().upper()
     }
 
 def validate_safety_profile_payload(data: Any, is_update: bool = False) -> Tuple[bool, Optional[str], Optional[Dict[str, Any]]]:
@@ -669,5 +730,118 @@ def validate_emergency_event_escalate_payload(data: Any) -> Tuple[bool, Optional
             return False, "target_level must be an integer.", None
 
     return True, None, cleaned
+
+
+def _normalize_indian_mobile(phone_number: Any) -> Tuple[bool, Optional[str], Optional[str]]:
+    """Normalizes a 10-digit Indian mobile number (optional +91/91 prefix) to +91XXXXXXXXXX."""
+    if not phone_number or not isinstance(phone_number, str) or not phone_number.strip():
+        return False, "Please enter your registered 10-digit mobile number.", None
+
+    raw_phone = phone_number.strip().replace(" ", "").replace("-", "")
+    if raw_phone.startswith("+91"):
+        digits_only = raw_phone[3:]
+    elif raw_phone.startswith("91") and len(raw_phone) == 12:
+        digits_only = raw_phone[2:]
+    else:
+        digits_only = raw_phone
+
+    if len(digits_only) != 10 or not digits_only.isdigit():
+        return False, "Please enter a valid 10-digit mobile number.", None
+
+    return True, None, f"+91{digits_only}"
+
+
+def validate_forgot_password_request_payload(data: Any) -> Tuple[bool, Optional[str], Optional[Dict[str, Any]]]:
+    """Validates Forgot Password OTP request payload."""
+    if not isinstance(data, dict):
+        return False, "Request payload must be a JSON object.", None
+
+    ok, err, cleaned_phone = _normalize_indian_mobile(data.get("phone_number"))
+    if not ok:
+        return False, err, None
+
+    cleaned: Dict[str, Any] = {"phone_number": cleaned_phone}
+    role = data.get("role")
+    if role is not None and str(role).strip():
+        role_upper = str(role).strip().upper()
+        if role_upper not in ("USER", "PARENT"):
+            return False, "Invalid account type specified.", None
+        cleaned["role"] = role_upper
+
+    return True, None, cleaned
+
+
+def validate_verify_otp_payload(data: Any) -> Tuple[bool, Optional[str], Optional[Dict[str, Any]]]:
+    """Validates OTP verification payload."""
+    if not isinstance(data, dict):
+        return False, "Request payload must be a JSON object.", None
+
+    ok, err, cleaned_phone = _normalize_indian_mobile(data.get("phone_number"))
+    if not ok:
+        return False, err, None
+
+    otp = data.get("otp")
+    if not otp or not isinstance(otp, str):
+        return False, "Please enter the 6-digit OTP.", None
+    otp_clean = otp.strip()
+    if len(otp_clean) != 6 or not otp_clean.isdigit():
+        return False, "OTP must be a valid 6-digit numeric code.", None
+
+    cleaned: Dict[str, Any] = {"phone_number": cleaned_phone, "otp": otp_clean}
+    role = data.get("role")
+    if role is not None and str(role).strip():
+        role_upper = str(role).strip().upper()
+        if role_upper not in ("USER", "PARENT"):
+            return False, "Invalid account type specified.", None
+        cleaned["role"] = role_upper
+
+    return True, None, cleaned
+
+
+def validate_reset_password_payload(data: Any) -> Tuple[bool, Optional[str], Optional[Dict[str, Any]]]:
+    """Validates Reset Password payload with strong password rules and confirmation check."""
+    if not isinstance(data, dict):
+        return False, "Request payload must be a JSON object.", None
+
+    ok, err, cleaned_phone = _normalize_indian_mobile(data.get("phone_number"))
+    if not ok:
+        return False, err, None
+
+    reset_token = data.get("reset_token")
+    if not reset_token or not isinstance(reset_token, str) or len(reset_token.strip()) < 16:
+        return False, "Password reset verification session is missing or invalid.", None
+
+    new_password = data.get("new_password")
+    confirm_password = data.get("confirm_password")
+
+    if not new_password or not isinstance(new_password, str) or not new_password.strip():
+        return False, "Please enter a new password.", None
+    if len(new_password) < 8 or len(new_password) > 64:
+        return False, "Password must be 8-64 characters and include uppercase, lowercase, number, and special character.", None
+
+    has_upper = any(c.isupper() for c in new_password)
+    has_lower = any(c.islower() for c in new_password)
+    has_digit = any(c.isdigit() for c in new_password)
+    has_special = any(not c.isalnum() and not c.isspace() for c in new_password)
+    if not (has_upper and has_lower and has_digit and has_special):
+        return False, "Password must be 8-64 characters and include uppercase, lowercase, number, and special character.", None
+
+    if confirm_password is None or new_password != confirm_password:
+        return False, "New password and confirm password do not match.", None
+
+    cleaned: Dict[str, Any] = {
+        "phone_number": cleaned_phone,
+        "reset_token": reset_token.strip(),
+        "new_password": new_password,
+    }
+    role = data.get("role")
+    if role is not None and str(role).strip():
+        role_upper = str(role).strip().upper()
+        if role_upper not in ("USER", "PARENT"):
+            return False, "Invalid account type specified.", None
+        cleaned["role"] = role_upper
+
+    return True, None, cleaned
+
 
 

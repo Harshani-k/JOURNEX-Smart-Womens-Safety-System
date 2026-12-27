@@ -16,7 +16,12 @@ import com.journex.safety.R
 import com.journex.safety.data.local.JournexDatabase
 import com.journex.safety.data.local.entity.JourneyLocationEntity
 import com.journex.safety.data.repository.LocationSyncRepository
+import com.journex.safety.data.repository.SafetyEventRepository
+import com.journex.safety.data.security.PrivacyPreferences
+import com.journex.safety.data.security.SessionManager
 import com.journex.safety.location.RealLocationManager
+import com.journex.safety.notification.CheckInNotificationManager
+import com.journex.safety.utils.PermissionUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,10 +39,13 @@ class JourneyTrackingService : Service() {
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private lateinit var locationManager: RealLocationManager
     private lateinit var syncRepository: LocationSyncRepository
+    private lateinit var safetyEventRepository: SafetyEventRepository
+    private lateinit var sessionManager: SessionManager
+    private lateinit var privacyPreferences: PrivacyPreferences
 
     private var currentJourneyId: Long = -1L
     private var currentDestination: String = "Destination"
-    private var authToken: String? = null
+    private val notifiedSafetyEventIds = mutableSetOf<Long>()
 
     companion object {
         const val CHANNEL_ID = "journex_journey_tracking_channel"
@@ -82,7 +90,10 @@ class JourneyTrackingService : Service() {
         super.onCreate()
         locationManager = RealLocationManager(this)
         val db = JournexDatabase.getDatabase(this)
+        sessionManager = SessionManager(this)
+        privacyPreferences = PrivacyPreferences(this)
         syncRepository = LocationSyncRepository(db.journeyLocationDao())
+        safetyEventRepository = SafetyEventRepository(db) { sessionManager.getAccessToken() }
         createNotificationChannel()
     }
 
@@ -91,8 +102,11 @@ class JourneyTrackingService : Service() {
             ACTION_START_TRACKING -> {
                 val journeyId = intent.getLongExtra(EXTRA_JOURNEY_ID, -1L)
                 val destination = intent.getStringExtra(EXTRA_DESTINATION) ?: "Destination"
-                val token = intent.getStringExtra(EXTRA_AUTH_TOKEN)
-                startTracking(journeyId, destination, token)
+                if (journeyId > 0) {
+                    startTracking(journeyId, destination)
+                } else {
+                    stopTracking()
+                }
             }
             ACTION_STOP_TRACKING -> {
                 stopTracking()
@@ -101,10 +115,16 @@ class JourneyTrackingService : Service() {
         return START_STICKY
     }
 
-    private fun startTracking(journeyId: Long, destination: String, token: String?) {
+    private fun startTracking(journeyId: Long, destination: String) {
+        // Safety guard: never start background/foreground location tracking without runtime permission
+        if (!PermissionUtils.hasRequiredTrackingPermissions(this, requireBackground = false)) {
+            _isServiceRunning.value = false
+            stopSelf()
+            return
+        }
+
         currentJourneyId = journeyId
         currentDestination = destination
-        authToken = token
 
         val notification = buildNotification("Monitoring journey to $destination (GPS active)")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -116,6 +136,7 @@ class JourneyTrackingService : Service() {
         _isServiceRunning.value = true
 
         locationManager.startUpdates { fix ->
+            if (!fix.isValid()) return@startUpdates
             _lastFixTime.value = fix.timestamp
             serviceScope.launch {
                 val db = JournexDatabase.getDatabase(this@JourneyTrackingService)
@@ -132,9 +153,36 @@ class JourneyTrackingService : Service() {
                 )
                 db.journeyLocationDao().insertLocation(entity)
 
-                // Trigger network synchronization if token is available
-                authToken?.let { bearer ->
-                    syncRepository.syncPendingLocations(currentJourneyId, bearer)
+                // Respect privacy toggle: if Emergency-Only GPS Broadcast is ON, upload only during active emergency
+                val hasActiveEmergency = db.emergencyEventDao().getActiveEmergency() != null
+                val shouldUpload = !privacyPreferences.isEmergencyOnlyGpsBroadcast() || hasActiveEmergency
+                val bearer = sessionManager.getBearerToken()
+
+                if (shouldUpload && bearer != null && currentJourneyId > 0) {
+                    val syncRes = syncRepository.syncPendingLocations(currentJourneyId, bearer)
+                    if (syncRes.isSuccess) {
+                        val activeEvents = safetyEventRepository.fetchRemoteActiveEvents(currentJourneyId)
+                        for (ev in activeEvents) {
+                            val key = ev.serverEventId ?: ev.id
+                            if (notifiedSafetyEventIds.add(key)) {
+                                if (ev.eventType == "ROUTE_DEVIATION") {
+                                    CheckInNotificationManager.showRouteDeviationAlert(
+                                        context = this@JourneyTrackingService,
+                                        journeyId = currentJourneyId,
+                                        eventId = key,
+                                        deviationMeters = ev.deviationDistance ?: 300.0
+                                    )
+                                } else if (ev.eventType == "UNEXPECTED_STOP") {
+                                    CheckInNotificationManager.showUnexpectedStopAlert(
+                                        context = this@JourneyTrackingService,
+                                        journeyId = currentJourneyId,
+                                        eventId = key,
+                                        durationMins = ((ev.durationSeconds ?: 600) / 60).coerceAtLeast(1)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Update notification text

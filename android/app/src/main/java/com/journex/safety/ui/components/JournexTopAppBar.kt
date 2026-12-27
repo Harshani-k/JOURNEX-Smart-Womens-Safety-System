@@ -1,53 +1,28 @@
 package com.journex.safety.ui.components
 
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import com.journex.safety.ui.theme.PurplePrimary
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Standardized JOURNEX Top App Bar.
+ * Wraps [AppTopBar] with clean centered branding, back navigation and actions.
+ */
 @Composable
 fun JournexTopAppBar(
     title: String,
     modifier: Modifier = Modifier,
     canNavigateBack: Boolean = false,
     onNavigateBack: () -> Unit = {},
+    subtitle: String? = null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
-    CenterAlignedTopAppBar(
-        title = {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-        },
-        navigationIcon = {
-            if (canNavigateBack) {
-                IconButton(onClick = onNavigateBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = PurplePrimary
-                    )
-                }
-            }
-        },
-        actions = actions,
-        colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-            containerColor = MaterialTheme.colorScheme.background
-        ),
-        modifier = modifier
+    AppTopBar(
+        title = title,
+        modifier = modifier,
+        canNavigateBack = canNavigateBack,
+        onNavigateBack = onNavigateBack,
+        subtitle = subtitle,
+        actions = actions
     )
 }

@@ -196,6 +196,10 @@ def test_detect_missed_checkins_service(client, app):
         from app.extensions import db
         checkin = db.session.get(CheckIn, c_id)
         assert checkin.status == "MISSED"
+        from app.models.emergency_event import EmergencyEvent
+        emergency = EmergencyEvent.query.filter_by(client_action_id=f"missed-checkin-{c_id}").first()
+        assert emergency is not None
+        assert emergency.trigger_type == "MISSED_CHECKIN_ESCALATION"
 
     # Idempotent second sweep -> count 0
     sweep_resp2 = client.post("/api/v1/checkins/detect-missed", headers=headers)
@@ -346,3 +350,15 @@ def test_adaptive_scheduler_shortens_interval_on_delay(app):
         )
         interval_delayed = CheckinScheduler.compute_interval_minutes(delayed_journey, current_time=now)
         assert interval_delayed == 5  # shortened to 5 minutes
+
+
+def test_default_checkin_grace_period_is_more_than_five_minutes(client):
+    """Auto-scheduled check-ins must allow six minutes after scheduled_at."""
+    headers = _register_and_login(client, email="six_minute_grace@example.com")
+    journey_id = _create_active_journey(client, headers, title="Six Minute Grace", minutes=30)
+    response = client.post(f"/api/v1/journeys/{journey_id}/checkins", json={}, headers=headers)
+    assert response.status_code == 201
+    data = response.get_json()["data"]
+    scheduled = datetime.fromisoformat(data["scheduled_at"].replace("Z", "+00:00"))
+    deadline = datetime.fromisoformat(data["deadline_at"].replace("Z", "+00:00"))
+    assert (deadline - scheduled).total_seconds() == 6 * 60

@@ -15,8 +15,8 @@ class HealthService:
             db.session.execute(text("SELECT 1"))
             db_status = "healthy"
         except Exception as e:
-            logger.error(f"Database health probe failed: {e}")
-            db_status = f"unhealthy: {str(e)}"
+            logger.error("Database health probe failed: %s", e)
+            db_status = "unhealthy"
 
         return {
             "service": "JOURNEX Backend REST API",

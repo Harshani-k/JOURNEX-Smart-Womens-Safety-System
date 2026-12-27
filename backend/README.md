@@ -57,3 +57,8 @@ backend/
 ## 🛠️ Readiness Status
 
 This directory is prepared for backend implementation in Phase 1. Dependencies are listed in `requirements.txt` for reference and will be installed in a dedicated Python virtual environment during Phase 1 setup.
+
+
+## Production missed-check-in processing
+
+Missed check-ins must be processed by a reliable server-side scheduler. Configure your hosting provider's scheduled-job feature to run `python scripts/detect_missed_checkins.py` from the `backend` directory once per minute. The Android active-journey screen also requests a user-scoped detection sweep while it is open, but this is a fallback and is not a replacement for the server scheduler when the app is closed or offline. Each missed check-in creates an idempotent `MISSED_CHECKIN_ESCALATION` emergency event and attempts the Level 1 trusted-contact dispatch. Configure and verify a real SMS provider before production use.

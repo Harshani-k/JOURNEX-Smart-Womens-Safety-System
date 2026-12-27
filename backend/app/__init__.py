@@ -15,6 +15,7 @@ from app.routes.contacts import contacts_bp
 from app.routes.journeys import journeys_bp
 from app.routes.checkins import checkins_bp
 from app.routes.emergency import emergency_bp
+from app.routes.parent import parent_bp
 
 def create_app(config_name=None):
     """
@@ -32,6 +33,30 @@ def create_app(config_name=None):
     app.config.from_object(config_class)
     app.config["ENV"] = config_name
 
+    # Fail-fast production configuration guard
+    if config_name == "production":
+        insecure_defaults = {
+            "journex-dev-secret-key-change-in-prod",
+            "journex-jwt-dev-secret-change-in-prod",
+            "",
+        }
+        if not app.config.get("SQLALCHEMY_DATABASE_URI"):
+            raise RuntimeError("ProductionConfig requires DATABASE_URL environment variable.")
+        if app.config.get("SECRET_KEY", "") in insecure_defaults:
+            raise RuntimeError("ProductionConfig requires a non-default SECRET_KEY environment variable.")
+        if app.config.get("JWT_SECRET_KEY", "") in insecure_defaults:
+            raise RuntimeError("ProductionConfig requires a non-default JWT_SECRET_KEY environment variable.")
+        cors_origins = app.config.get("CORS_ORIGINS") or []
+        if not cors_origins or any(o.strip() == "*" for o in cors_origins):
+            raise RuntimeError(
+                "ProductionConfig requires explicit non-wildcard CORS_ORIGINS environment variable."
+            )
+        rate_uri = (app.config.get("RATELIMIT_STORAGE_URI") or "").strip().lower()
+        if not rate_uri or rate_uri.startswith("memory://"):
+            raise RuntimeError(
+                "ProductionConfig requires a persistent shared RATELIMIT_STORAGE_URI (e.g. redis://host:6379/0)."
+            )
+
     # Ensure instance folder exists for SQLite storage
     try:
         Path(app.instance_path).mkdir(parents=True, exist_ok=True)
@@ -47,7 +72,7 @@ def create_app(config_name=None):
     # Initialize extensions
     db.init_app(app)
     migrate.init_app(app, db)
-    cors.init_app(app, resources={r"/api/*": {"origins": app.config.get("CORS_ORIGINS", "*")}})
+    cors.init_app(app, resources={r"/api/*": {"origins": app.config.get("CORS_ORIGINS", [])}})
     limiter.init_app(app)
     jwt.init_app(app)
 
@@ -66,6 +91,7 @@ def create_app(config_name=None):
     app.register_blueprint(journeys_bp, url_prefix=f"{api_prefix}/journeys")
     app.register_blueprint(checkins_bp, url_prefix=f"{api_prefix}/checkins")
     app.register_blueprint(emergency_bp, url_prefix=f"{api_prefix}/emergency-events")
+    app.register_blueprint(parent_bp, url_prefix=f"{api_prefix}/parent")
 
     return app
 
@@ -76,7 +102,24 @@ def _setup_jwt_callbacks(jwt_manager):
     def check_if_token_revoked(_jwt_header, jwt_payload: dict):
         jti = jwt_payload.get("jti")
         token = db.session.query(TokenBlocklist.id).filter_by(jti=jti).scalar()
-        return token is not None
+        if token is not None:
+            return True
+
+        identity = jwt_payload.get("sub")
+        if identity and str(identity).isdigit():
+            user = db.session.get(User, int(identity))
+            if not user or not user.is_active:
+                return True
+            token_version = jwt_payload.get("tv")
+            if token_version is not None and int(token_version) < int(user.token_version or 0):
+                return True
+            if token_version is None and user.password_changed_at is not None:
+                iat = jwt_payload.get("iat")
+                if iat is not None:
+                    pwd_ts = int(user.password_changed_at.timestamp())
+                    if int(iat) < pwd_ts:
+                        return True
+        return False
 
     @jwt_manager.user_lookup_loader
     def user_lookup_callback(_jwt_header, jwt_data: dict):

@@ -9,10 +9,22 @@ factors.
 
 import os
 import json
+import logging
 import math
 import joblib
 import numpy as np
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+logger = logging.getLogger(__name__)
+
+_FIXED_TZ_FALLBACKS = {
+    "UTC": timezone.utc,
+    "ETC/UTC": timezone.utc,
+    "ASIA/KOLKATA": timezone(timedelta(hours=5, minutes=30)),
+    "ASIA/CALCUTTA": timezone(timedelta(hours=5, minutes=30)),
+    "IST": timezone(timedelta(hours=5, minutes=30)),
+}
 
 from app.models.journey import Journey
 from app.models.journey_location import JourneyLocation
@@ -83,9 +95,35 @@ class RiskPredictor:
         """Force reload model artifacts from disk."""
         self._initialize()
 
-    def extract_features(self, journey: Journey) -> tuple[dict, bool]:
+    @staticmethod
+    def _resolve_timezone(tz_name: str | None = None):
+        candidate = tz_name
+        if not candidate:
+            try:
+                from flask import current_app
+                candidate = current_app.config.get("APP_TIMEZONE")
+            except RuntimeError:
+                candidate = None
+        if not candidate:
+            candidate = os.getenv("APP_TIMEZONE", "Asia/Kolkata")
+        try:
+            return ZoneInfo(candidate)
+        except (ZoneInfoNotFoundError, ValueError):
+            fallback = _FIXED_TZ_FALLBACKS.get(candidate.strip().upper())
+            if fallback is not None:
+                return fallback
+            logger.warning("Unknown timezone '%s' and tzdata unavailable; falling back to UTC.", candidate)
+            return timezone.utc
+
+    def extract_features(
+        self,
+        journey: Journey,
+        reference_time: datetime | None = None,
+        tz_name: str | None = None
+    ) -> tuple[dict, bool]:
         """
         Extract non-PII journey telemetry features from database records.
+        Uses explicit timezone-aware timestamps for night-hour detection.
         Returns: (features_dict, is_insufficient_data)
         """
         locations = JourneyLocation.query.filter_by(journey_id=journey.id).order_by(JourneyLocation.recorded_at.desc()).limit(20).all()
@@ -116,7 +154,11 @@ class RiskPredictor:
         # 2. Delay tracking
         is_delayed = 1 if journey.is_delayed else 0
         delay_minutes = 0.0
-        now_utc = datetime.now(timezone.utc)
+        now_utc = reference_time or datetime.now(timezone.utc)
+        if now_utc.tzinfo is None:
+            now_utc = now_utc.replace(tzinfo=timezone.utc)
+        else:
+            now_utc = now_utc.astimezone(timezone.utc)
         if journey.expected_arrival_time:
             exp_time = journey.expected_arrival_time
             if exp_time.tzinfo is None:
@@ -144,8 +186,8 @@ class RiskPredictor:
 
         # 6. Journey progress percentage
         progress_pct = 0.0
-        if (journey.start_latitude and journey.start_longitude and
-            journey.destination_latitude and journey.destination_longitude and locations):
+        if (journey.start_latitude is not None and journey.start_longitude is not None and
+            journey.destination_latitude is not None and journey.destination_longitude is not None and locations):
             total_dist = haversine_meters(
                 journey.start_latitude, journey.start_longitude,
                 journey.destination_latitude, journey.destination_longitude
@@ -158,9 +200,10 @@ class RiskPredictor:
             if total_dist > 50.0:
                 progress_pct = round(max(0.0, min(100.0, (1.0 - (dist_to_dest / total_dist)) * 100.0)), 1)
 
-        # 7. Night journey indicator (between 22:00 and 06:00)
-        hour = now_utc.hour
-        is_night = 1 if (hour >= 22 or hour < 6) else 0
+        # 7. Night journey indicator (between 22:00 and 06:00 in configured local timezone)
+        target_tz = self._resolve_timezone(tz_name)
+        local_hour = now_utc.astimezone(target_tz).hour
+        is_night = 1 if (local_hour >= 22 or local_hour < 6) else 0
 
         features = {
             "missed_checkins_count": missed_count,
@@ -178,11 +221,20 @@ class RiskPredictor:
 
         return features, False
 
-    def predict(self, journey: Journey) -> dict:
+    def predict(
+        self,
+        journey: Journey,
+        reference_time: datetime | None = None,
+        tz_name: str | None = None
+    ) -> dict:
         """
         Execute risk analysis pipeline on the given journey.
         """
-        features, is_insufficient = self.extract_features(journey)
+        features, is_insufficient = self.extract_features(
+            journey,
+            reference_time=reference_time,
+            tz_name=tz_name
+        )
 
         if is_insufficient:
             return {

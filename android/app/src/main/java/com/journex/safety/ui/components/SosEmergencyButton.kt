@@ -36,21 +36,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.journex.safety.ui.theme.EmergencyRed
-import com.journex.safety.ui.theme.EmergencyRedContainer
 import com.journex.safety.ui.theme.EmergencyRedDark
 import kotlinx.coroutines.delay
 
 /**
- * Priority 3: Large, Accessible SOS Emergency Control
- * Accessible panic button with immediate touch response and a 5-second cancelable countdown
- * confirmation dialog to prevent accidental triggers while ensuring instant emergency dispatch.
+ * Compact, High-Visibility SOS Emergency Panic Control.
+ * Standardized 56dp height with high-contrast red emergency styling and 5-second cancelable countdown.
+ * Preserves all emergency trigger logic.
  */
 @Composable
 fun SosEmergencyButton(
@@ -63,30 +61,26 @@ fun SosEmergencyButton(
         onClick = { showConfirmationDialog = true },
         modifier = modifier
             .fillMaxWidth()
-            .height(72.dp),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+            .height(56.dp),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = EmergencyRed),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(72.dp)
-                .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(EmergencyRed, EmergencyRedDark)
-                    )
-                )
-                .padding(horizontal = 20.dp),
-            contentAlignment = Alignment.Center
+                .height(56.dp)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.2f)),
                     contentAlignment = Alignment.Center
@@ -95,121 +89,144 @@ fun SosEmergencyButton(
                         imageVector = Icons.Default.Warning,
                         contentDescription = "SOS Panic",
                         tint = Color.White,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
-
-                Spacer(modifier = Modifier.width(14.dp))
-
                 Column {
                     Text(
-                        text = "SOS EMERGENCY",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
-                        letterSpacing = 1.sp
+                        text = "EMERGENCY SOS",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 14.sp,
+                            letterSpacing = 0.5.sp
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
                     )
                     Text(
-                        text = "One-tap alert & live GPS dispatch to guardians",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.9f)
+                        text = "Tap to notify verified guardians immediately",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                        color = Color.White.copy(alpha = 0.85f)
                     )
                 }
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.White.copy(alpha = 0.2f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "SOS",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White
+                )
             }
         }
     }
 
+    // 5-Second Cancelable Confirmation Dialog
     if (showConfirmationDialog) {
-        SosCountdownDialog(
-            onConfirm = {
-                showConfirmationDialog = false
+        var countdownSeconds by remember { mutableIntStateOf(5) }
+        var isDispatched by remember { mutableStateOf(false) }
+
+        LaunchedEffect(showConfirmationDialog) {
+            countdownSeconds = 5
+            isDispatched = false
+            while (countdownSeconds > 0) {
+                delay(1000L)
+                countdownSeconds--
+            }
+            if (!isDispatched) {
+                isDispatched = true
                 onEmergencyTriggered()
-            },
-            onDismiss = { showConfirmationDialog = false }
-        )
-    }
-}
-
-@Composable
-private fun SosCountdownDialog(
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    var secondsLeft by remember { mutableIntStateOf(5) }
-
-    LaunchedEffect(Unit) {
-        while (secondsLeft > 0) {
-            delay(1000L)
-            secondsLeft--
+                showConfirmationDialog = false
+            }
         }
-        onConfirm()
-    }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Default.Warning,
-                contentDescription = "Emergency Alert",
-                tint = EmergencyRed,
-                modifier = Modifier.size(44.dp)
-            )
-        },
-        title = {
-            Text(
-                text = "Dispatching Emergency SOS!",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "Automatic alert, SMS with live GPS location, and emergency call will initiate in:",
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .background(EmergencyRedContainer),
-                    contentAlignment = Alignment.Center
+        AlertDialog(
+            onDismissRequest = {
+                showConfirmationDialog = false
+            },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = "Emergency Alert",
+                        tint = EmergencyRed,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Trigger Emergency SOS?",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "$secondsLeft",
-                        style = MaterialTheme.typography.headlineLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = EmergencyRedDark
+                        text = "Dispatching alert to verified guardians with live GPS coordinates.",
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .size(60.dp)
+                            .clip(CircleShape)
+                            .background(EmergencyRed.copy(alpha = 0.1f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "$countdownSeconds",
+                            style = MaterialTheme.typography.headlineMedium.copy(fontSize = 26.sp),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = EmergencyRed
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(
+                        text = "Auto-dispatch in $countdownSeconds seconds",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EmergencyRed
                     )
                 }
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = "Tap 'Cancel' if triggered by mistake.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.outline,
-                    textAlign = TextAlign.Center
-                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isDispatched = true
+                        onEmergencyTriggered()
+                        showConfirmationDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmergencyRed),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Send Now", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = {
+                        showConfirmationDialog = false
+                    },
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurface)
+                }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = onConfirm,
-                colors = ButtonDefaults.buttonColors(containerColor = EmergencyRed)
-            ) {
-                Text("Send SOS Now", fontWeight = FontWeight.Bold, color = Color.White)
-            }
-        },
-        dismissButton = {
-            OutlinedButton(onClick = onDismiss) {
-                Text("Cancel", fontWeight = FontWeight.SemiBold)
-            }
-        }
-    )
+        )
+    }
 }

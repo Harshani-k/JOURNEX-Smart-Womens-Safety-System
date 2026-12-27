@@ -3,12 +3,16 @@ package com.journex.safety
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -16,11 +20,20 @@ import androidx.navigation.compose.rememberNavController
 import com.journex.safety.navigation.NavRoutes
 import com.journex.safety.service.JourneyTrackingService
 import com.journex.safety.utils.PermissionUtils
+import com.journex.safety.ui.screens.auth.AuthViewModel
+import com.journex.safety.ui.screens.auth.ForgotPasswordScreen
+import com.journex.safety.ui.screens.auth.LoginSelectionScreen
+import com.journex.safety.ui.screens.auth.UserLoginScreen
+import com.journex.safety.ui.screens.auth.ParentLoginScreen
+import com.journex.safety.ui.screens.auth.RegisterScreen
+import com.journex.safety.ui.screens.auth.ResetPasswordScreen
+import com.journex.safety.ui.screens.auth.VerifyOtpScreen
+import com.journex.safety.ui.screens.parent.ParentDashboardViewModel
+import com.journex.safety.ui.screens.parent.ParentDashboardScreen
 import com.journex.safety.ui.screens.contacts.ContactsScreen
 import com.journex.safety.ui.screens.contacts.ContactsViewModel
 import com.journex.safety.ui.screens.dashboard.DashboardScreen
 import com.journex.safety.ui.screens.dashboard.DashboardViewModel
-import com.journex.safety.ui.screens.fakecall.FakeCallScreen
 import com.journex.safety.ui.screens.history.HistoryScreen
 import com.journex.safety.ui.screens.history.HistoryViewModel
 import com.journex.safety.ui.screens.journal.IncidentJournalScreen
@@ -31,7 +44,6 @@ import com.journex.safety.ui.screens.privacy.PrivacyScreen
 import com.journex.safety.ui.screens.profile.ProfileScreen
 import com.journex.safety.ui.screens.profile.ProfileViewModel
 import com.journex.safety.ui.screens.safeplaces.SafePlacesScreen
-import com.journex.safety.ui.screens.simulation.SimulationScreen
 import com.journex.safety.ui.screens.welcome.WelcomeScreen
 import com.journex.safety.ui.theme.JournexTheme
 
@@ -40,7 +52,14 @@ class MainActivity : ComponentActivity() {
     private val app by lazy { application as JournexApp }
 
     private val dashboardViewModel: DashboardViewModel by viewModels {
-        DashboardViewModel.provideFactory(app.repository, app.emergencyRepository)
+        DashboardViewModel.provideFactory(
+            repository = app.repository,
+            emergencyRepository = app.emergencyRepository,
+            sessionManager = app.sessionManager,
+            journeyRepository = app.journeyRepository,
+            checkInRepository = app.checkInRepository,
+            safetyEventRepository = app.safetyEventRepository
+        )
     }
 
     private val contactsViewModel: ContactsViewModel by viewModels {
@@ -56,10 +75,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private val historyViewModel: HistoryViewModel by viewModels {
-        HistoryViewModel.provideFactory(app.repository)
+        HistoryViewModel.provideFactory(app.repository, app.journeyRepository)
+    }
+
+    private val authViewModel: AuthViewModel by viewModels {
+        AuthViewModel.provideFactory(app.authRepository)
+    }
+
+    private val parentDashboardViewModel: ParentDashboardViewModel by viewModels {
+        ParentDashboardViewModel.provideFactory(app.parentRepository, app.authRepository)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
             JournexTheme {
@@ -67,25 +95,171 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
+                    Box(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
                     val navController = rememberNavController()
                     val dashboardState by dashboardViewModel.uiState.collectAsState()
+                    val sessionState by app.sessionManager.sessionState.collectAsState()
+
+                    val startDestination = remember(sessionState.isLoggedIn, sessionState.role) {
+                        when {
+                            sessionState.isLoggedIn && sessionState.role == "PARENT" -> NavRoutes.ParentDashboard.route
+                            sessionState.isLoggedIn -> NavRoutes.Dashboard.route
+                            else -> NavRoutes.Welcome.route
+                        }
+                    }
 
                     NavHost(
                         navController = navController,
-                        startDestination = NavRoutes.Welcome.route
+                        startDestination = startDestination
                     ) {
                         // 1. Welcome Screen
                         composable(NavRoutes.Welcome.route) {
                             WelcomeScreen(
                                 onGetStartedClick = {
+                                    navController.navigate(NavRoutes.LoginSelection.route)
+                                }
+                            )
+                        }
+
+                        // 1a. Login Role Selection Screen
+                        composable(NavRoutes.LoginSelection.route) {
+                            LoginSelectionScreen(
+                                onNavigateToUserLogin = {
+                                    navController.navigate(NavRoutes.UserLogin.route)
+                                },
+                                onNavigateToParentLogin = {
+                                    navController.navigate(NavRoutes.ParentLogin.route)
+                                },
+                                onNavigateToRegister = {
+                                    navController.navigate(NavRoutes.UserRegister.route)
+                                }
+                            )
+                        }
+
+                        // 1b. User Login Screen
+                        composable(NavRoutes.UserLogin.route) {
+                            UserLoginScreen(
+                                viewModel = authViewModel,
+                                onNavigateBack = { navController.popBackStack() },
+                                onLoginSuccess = {
                                     navController.navigate(NavRoutes.Dashboard.route) {
-                                        popUpTo(NavRoutes.Welcome.route) { inclusive = true }
+                                        popUpTo(NavRoutes.LoginSelection.route) { inclusive = true }
+                                    }
+                                },
+                                onNavigateToRegister = {
+                                    navController.navigate(NavRoutes.UserRegister.route)
+                                },
+                                onNavigateToForgotPassword = {
+                                    authViewModel.startPasswordResetFlow("USER")
+                                    navController.navigate(NavRoutes.ForgotPassword.route)
+                                }
+                            )
+                        }
+
+                        // 1c. Parent Login Screen
+                        composable(NavRoutes.ParentLogin.route) {
+                            ParentLoginScreen(
+                                viewModel = authViewModel,
+                                onNavigateBack = { navController.popBackStack() },
+                                onLoginSuccess = {
+                                    navController.navigate(NavRoutes.ParentDashboard.route) {
+                                        popUpTo(NavRoutes.LoginSelection.route) { inclusive = true }
+                                    }
+                                },
+                                onNavigateToRegister = {
+                                    navController.navigate(NavRoutes.ParentRegister.route)
+                                },
+                                onNavigateToInvitationActivation = {
+                                    navController.navigate(NavRoutes.ParentRegister.route)
+                                },
+                                onNavigateToForgotPassword = {
+                                    authViewModel.startPasswordResetFlow("PARENT")
+                                    navController.navigate(NavRoutes.ForgotPassword.route)
+                                }
+                            )
+                        }
+
+                        // 1c-bis. Forgot Password -> OTP Verification -> Reset Password Flow
+                        composable(NavRoutes.ForgotPassword.route) {
+                            ForgotPasswordScreen(
+                                viewModel = authViewModel,
+                                onNavigateBack = { navController.popBackStack() },
+                                onOtpSent = {
+                                    navController.navigate(NavRoutes.VerifyOtp.route)
+                                }
+                            )
+                        }
+
+                        composable(NavRoutes.VerifyOtp.route) {
+                            VerifyOtpScreen(
+                                viewModel = authViewModel,
+                                onNavigateBack = { navController.popBackStack() },
+                                onOtpVerified = {
+                                    navController.navigate(NavRoutes.ResetPassword.route)
+                                }
+                            )
+                        }
+
+                        composable(NavRoutes.ResetPassword.route) {
+                            ResetPasswordScreen(
+                                viewModel = authViewModel,
+                                onNavigateBackToForgotPassword = {
+                                    navController.popBackStack(NavRoutes.ForgotPassword.route, inclusive = false)
+                                },
+                                onPasswordResetSuccess = { role ->
+                                    val destination = if (role == "PARENT") NavRoutes.ParentLogin.route else NavRoutes.UserLogin.route
+                                    navController.navigate(destination) {
+                                        popUpTo(NavRoutes.LoginSelection.route) { inclusive = false }
                                     }
                                 }
                             )
                         }
 
-                        // 2. Dashboard
+                        // 1d. User Register Screen
+                        composable(NavRoutes.UserRegister.route) {
+                            RegisterScreen(
+                                viewModel = authViewModel,
+                                initialRole = "USER",
+                                onNavigateBack = { navController.popBackStack() },
+                                onRegisterSuccess = { role ->
+                                    val destination = if (role == "PARENT") NavRoutes.ParentLogin.route else NavRoutes.UserLogin.route
+                                    navController.navigate(destination) {
+                                        popUpTo(NavRoutes.LoginSelection.route)
+                                    }
+                                }
+                            )
+                        }
+
+                        // 1e. Parent Register Screen
+                        composable(NavRoutes.ParentRegister.route) {
+                            RegisterScreen(
+                                viewModel = authViewModel,
+                                initialRole = "PARENT",
+                                onNavigateBack = { navController.popBackStack() },
+                                onRegisterSuccess = { role ->
+                                    val destination = if (role == "PARENT") NavRoutes.ParentLogin.route else NavRoutes.UserLogin.route
+                                    navController.navigate(destination) {
+                                        popUpTo(NavRoutes.LoginSelection.route)
+                                    }
+                                }
+                            )
+                        }
+
+                        // 1f. Parent Dashboard Screen
+                        composable(NavRoutes.ParentDashboard.route) {
+                            ParentDashboardScreen(
+                                viewModel = parentDashboardViewModel,
+                                onLogout = {
+                                    authViewModel.logout {
+                                        navController.navigate(NavRoutes.LoginSelection.route) {
+                                            popUpTo(0) { inclusive = true }
+                                        }
+                                    }
+                                }
+                            )
+                        }
+
+                        // 2. User Dashboard
                         composable(NavRoutes.Dashboard.route) {
                             DashboardScreen(
                                 viewModel = dashboardViewModel,
@@ -104,9 +278,6 @@ class MainActivity : ComponentActivity() {
                                 onNavigateToJournal = {
                                     navController.navigate(NavRoutes.IncidentJournal.route)
                                 },
-                                onNavigateToFakeCall = {
-                                    navController.navigate(NavRoutes.FakeCall.route)
-                                },
                                 onNavigateToHistory = {
                                     navController.navigate(NavRoutes.History.route)
                                 },
@@ -116,8 +287,13 @@ class MainActivity : ComponentActivity() {
                                 onNavigateToPrivacy = {
                                     navController.navigate(NavRoutes.Privacy.route)
                                 },
-                                onNavigateToSimulation = {
-                                    navController.navigate(NavRoutes.Simulation.route)
+                                onLogout = {
+                                    JourneyTrackingService.stopService(this@MainActivity)
+                                    authViewModel.logout {
+                                        navController.navigate(NavRoutes.LoginSelection.route) {
+                                            popUpTo(0) { inclusive = true }
+                                        }
+                                    }
                                 }
                             )
                         }
@@ -126,13 +302,27 @@ class MainActivity : ComponentActivity() {
                         composable(NavRoutes.JourneySetup.route) {
                             JourneySetupScreen(
                                 onNavigateBack = { navController.popBackStack() },
-                                onStartMonitoring = { destination, etaMinutes, isRealGps ->
-                                    dashboardViewModel.startJourney(destination, etaMinutes, isRealGps)
-                                    if (isRealGps && PermissionUtils.hasLocationPermission(this@MainActivity)) {
+                                onCreateAndStartJourney = { title, startName, startAddr, sLat, sLng, destName, destAddr, dLat, dLng, etaMins ->
+                                    dashboardViewModel.createAndStartRealJourney(
+                                        journeyTitle = title,
+                                        startName = startName,
+                                        startAddress = startAddr,
+                                        startLatitude = sLat,
+                                        startLongitude = sLng,
+                                        destinationName = destName,
+                                        destinationAddress = destAddr,
+                                        destinationLatitude = dLat,
+                                        destinationLongitude = dLng,
+                                        etaMinutes = etaMins
+                                    )
+                                },
+                                onJourneyStarted = { journeyId, destination ->
+                                    if (PermissionUtils.hasLocationPermission(this@MainActivity)) {
                                         JourneyTrackingService.startService(
                                             context = this@MainActivity,
-                                            journeyId = 1L,
-                                            destination = destination
+                                            journeyId = journeyId,
+                                            destination = destination,
+                                            token = app.sessionManager.getAccessToken()
                                         )
                                     }
                                     navController.navigate(NavRoutes.ActiveJourney.route) {
@@ -144,27 +334,34 @@ class MainActivity : ComponentActivity() {
 
                         // 4. Active Journey Live Monitoring & Check-In Screen
                         composable(NavRoutes.ActiveJourney.route) {
-                            ActiveJourneyScreen(
-                                destination = dashboardState.activeDestination,
-                                etaText = dashboardState.estimatedArrivalText,
-                                isRealGps = dashboardState.isRealGpsActive,
-                                journeyId = 1L,
-                                onNavigateBackToDashboard = {
-                                    navController.navigate(NavRoutes.Dashboard.route) {
-                                        popUpTo(NavRoutes.Dashboard.route) { inclusive = true }
-                                    }
-                                },
-                                onEndJourney = {
-                                    JourneyTrackingService.stopService(this@MainActivity)
-                                    dashboardViewModel.endJourney()
-                                    navController.navigate(NavRoutes.Dashboard.route) {
-                                        popUpTo(NavRoutes.Dashboard.route) { inclusive = true }
-                                    }
-                                },
-                                onTriggerSos = {
-                                    dashboardViewModel.triggerEmergencySos()
+                            val activeId = dashboardState.activeJourneyId
+                            if (activeId == null || activeId <= 0L) {
+                                navController.navigate(NavRoutes.Dashboard.route) {
+                                    popUpTo(NavRoutes.Dashboard.route) { inclusive = true }
                                 }
-                            )
+                            } else {
+                                ActiveJourneyScreen(
+                                    destination = dashboardState.activeDestination,
+                                    etaText = dashboardState.estimatedArrivalText,
+                                    journeyId = activeId,
+                                    onNavigateBackToDashboard = {
+                                        navController.navigate(NavRoutes.Dashboard.route) {
+                                            popUpTo(NavRoutes.Dashboard.route) { inclusive = true }
+                                        }
+                                    },
+                                    onCompleteJourney = { id, incognito ->
+                                        dashboardViewModel.completeBackendJourney(id, incognito)
+                                    },
+                                    onCancelJourney = { id, reason ->
+                                        dashboardViewModel.cancelBackendJourney(id, reason)
+                                    },
+                                    onJourneyFinished = {
+                                        navController.navigate(NavRoutes.Dashboard.route) {
+                                            popUpTo(NavRoutes.Dashboard.route) { inclusive = true }
+                                        }
+                                    }
+                                )
+                            }
                         }
 
                         // 5. Trusted Contacts Screen (Room backed)
@@ -190,14 +387,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        // 8. Safe Exit / Fake Call Screen
-                        composable(NavRoutes.FakeCall.route) {
-                            FakeCallScreen(
-                                onNavigateBack = { navController.popBackStack() }
-                            )
-                        }
-
-                        // 9. Personal Safety Profile Screen (Room backed)
+                        // 8. Personal Safety Profile Screen (Room backed)
                         composable(NavRoutes.Profile.route) {
                             ProfileScreen(
                                 viewModel = profileViewModel,
@@ -205,7 +395,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        // 10. Privacy Controls Screen
+                        // 9. Privacy Controls Screen
                         composable(NavRoutes.Privacy.route) {
                             PrivacyScreen(
                                 repository = app.repository,
@@ -213,20 +403,14 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        // 11. Demo Simulation Mode Screen
-                        composable(NavRoutes.Simulation.route) {
-                            SimulationScreen(
-                                onNavigateBack = { navController.popBackStack() }
-                            )
-                        }
-
-                        // 12. Journey History & Records Screen (Room backed)
+                        // 10. Journey History & Records Screen (Room backed)
                         composable(NavRoutes.History.route) {
                             HistoryScreen(
                                 viewModel = historyViewModel,
                                 onNavigateBack = { navController.popBackStack() }
                             )
                         }
+                    }
                     }
                 }
             }

@@ -3,6 +3,7 @@ package com.journex.safety
 import com.google.gson.Gson
 import com.journex.safety.data.local.entity.EmergencyAlertDispatchEntity
 import com.journex.safety.data.local.entity.EmergencyEventEntity
+import com.journex.safety.data.remote.UiMessageMapper
 import com.journex.safety.data.remote.model.EmergencyAlertDispatchDto
 import com.journex.safety.data.remote.model.EmergencyEventCancelRequest
 import com.journex.safety.data.remote.model.EmergencyEventCreateRequest
@@ -224,5 +225,18 @@ class EmergencySosTest {
         // Ensure no direct automatic call bypass like ACTION_CALL
         val dialAction = "android.intent.action.DIAL"
         assertEquals("android.intent.action.DIAL", dialAction)
+    }
+
+    @Test
+    fun testMockProviderNeverClaimsSmsDelivered() {
+        val mockMsg = UiMessageMapper.mapEmergencyDispatchStatus("MOCK_LOGGED", isMock = true)
+        assertTrue(mockMsg.contains("Mock", ignoreCase = true))
+        assertTrue(mockMsg.contains("no real SMS", ignoreCase = true))
+
+        val evenIfDeliveredFlaggedMock = UiMessageMapper.mapEmergencyDispatchStatus("DELIVERED", isMock = true)
+        assertFalse(evenIfDeliveredFlaggedMock.contains("confirmed", ignoreCase = true))
+
+        val realMsg = UiMessageMapper.mapEmergencyDispatchStatus("DELIVERY_CONFIRMED", isMock = false)
+        assertEquals("SMS delivery confirmed", realMsg)
     }
 }

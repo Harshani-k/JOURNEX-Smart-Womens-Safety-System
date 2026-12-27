@@ -1,12 +1,23 @@
 import logging
+import secrets
+import string
+from datetime import datetime, timezone
 from typing import List, Dict, Any
 from app.extensions import db
 from app.models.trusted_contact import TrustedContact
+from app.models.user import User
 from app.utils.exceptions import NotFoundException, ConflictException, BadRequestException
 
 logger = logging.getLogger(__name__)
 
 MAX_TRUSTED_CONTACTS = 5
+
+def _generate_invite_code() -> str:
+    """Generate cryptographically secure 8-character invitation code."""
+    chars = string.ascii_uppercase + string.digits
+    # Exclude ambiguous characters (0, O, 1, I)
+    clean_chars = [c for c in chars if c not in ("0", "O", "1", "I")]
+    return "JX" + "".join(secrets.choice(clean_chars) for _ in range(6))
 
 class ContactService:
     """Business logic for Managing Trusted Emergency Contacts."""
@@ -48,6 +59,10 @@ class ContactService:
         if is_primary:
             TrustedContact.query.filter_by(user_id=user_id).update({"is_primary": False})
 
+        code = _generate_invite_code()
+        while TrustedContact.query.filter_by(invite_code=code).first():
+            code = _generate_invite_code()
+
         contact = TrustedContact(
             user_id=user_id,
             contact_name=data["contact_name"],
@@ -55,7 +70,8 @@ class ContactService:
             relationship=data["relationship"],
             priority=data.get("priority", 1),
             is_primary=is_primary,
-            consent_status="PENDING"
+            consent_status="PENDING",
+            invite_code=code
         )
 
         db.session.add(contact)
@@ -137,3 +153,66 @@ class ContactService:
 
         logger.info("Set contact id=%d as primary for user_id=%d", contact_id, user_id)
         return contact.to_dict()
+
+    @staticmethod
+    def get_or_create_invite_code(user_id: int, contact_id: int) -> Dict[str, Any]:
+        """Fetch or generate a secure invitation code for parent linkage."""
+        contact = TrustedContact.query.filter_by(id=contact_id, user_id=user_id).first()
+        if not contact:
+            raise NotFoundException("Trusted contact not found.")
+
+        if not contact.invite_code:
+            code = _generate_invite_code()
+            while TrustedContact.query.filter_by(invite_code=code).first():
+                code = _generate_invite_code()
+            contact.invite_code = code
+            db.session.commit()
+
+        return {
+            "contact_id": contact.id,
+            "contact_name": contact.contact_name,
+            "relationship": contact.relationship,
+            "invite_code": contact.invite_code,
+            "consent_status": contact.consent_status,
+            "is_linked": contact.parent_user_id is not None
+        }
+
+    @staticmethod
+    def link_guardian(parent_user_id: int, invite_code: str) -> Dict[str, Any]:
+        """Securely link a guardian/parent account to a user via invitation code."""
+        parent = db.session.get(User, parent_user_id)
+        if not parent or not parent.is_active:
+            raise NotFoundException("Parent account not found or inactive.")
+        if parent.role != "PARENT":
+            raise BadRequestException("Only accounts with role PARENT can link as guardians.")
+
+        code_upper = invite_code.strip().upper()
+        contact = TrustedContact.query.filter_by(invite_code=code_upper).first()
+        if not contact:
+            raise NotFoundException("Invalid invitation code. Please check the code provided by the user.")
+
+        if contact.user_id == parent_user_id:
+            raise BadRequestException("A user cannot link to their own profile as a guardian.")
+
+        if contact.parent_user_id and contact.parent_user_id != parent_user_id:
+            raise ConflictException("This invitation code has already been linked to another parent account.")
+
+        contact.parent_user_id = parent_user_id
+        contact.consent_status = "ACCEPTED"
+        contact.verified_at = datetime.now(timezone.utc)
+        db.session.commit()
+
+        logger.info(
+            "Linked parent id=%d to user id=%d via contact id=%d",
+            parent_user_id, contact.user_id, contact.id
+        )
+
+        return {
+            "contact_id": contact.id,
+            "user_id": contact.user.id,
+            "user_full_name": contact.user.full_name,
+            "user_phone": contact.user.phone_number,
+            "relationship": contact.relationship,
+            "consent_status": contact.consent_status,
+            "verified_at": contact.verified_at.isoformat()
+        }

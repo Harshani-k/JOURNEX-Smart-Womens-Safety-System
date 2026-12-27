@@ -12,28 +12,61 @@ data class SafetyProfileEntity(
     val bloodGroup: String,
     val allergies: String,
     val homeAddress: String,
-    val emergencyNotes: String
+    val emergencyNotes: String,
+    val preferredLanguage: String = "en",
+    val emergencyMessage: String = "",
+    val syncStatus: String = "PENDING"
 )
 
 @Entity(tableName = "trusted_contacts")
 data class ContactEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
+    val serverContactId: Long? = null,
     val name: String,
     val relationship: String,
     val phone: String,
-    val isPrimary: Boolean = false
+    val priority: Int = 1,
+    val isPrimary: Boolean = false,
+    val consentStatus: String = "PENDING",
+    val inviteCode: String? = null,
+    val syncStatus: String = "PENDING"
 )
 
 @Entity(tableName = "journey_records")
 data class JourneyRecordEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
+    val serverJourneyId: Long? = null,
+    val journeyTitle: String = "",
+    val startLocationName: String = "",
     val destination: String,
     val timestamp: Long = System.currentTimeMillis(),
     val durationMinutes: Int,
     val distanceKm: String,
-    val safetyStatus: String
+    val safetyStatus: String,
+    val status: String = "COMPLETED"
+)
+
+@Entity(tableName = "active_journeys")
+data class ActiveJourneyEntity(
+    @PrimaryKey
+    val id: Int = 1,
+    val serverJourneyId: Long,
+    val journeyTitle: String,
+    val startLocationName: String,
+    val startLocationAddress: String,
+    val startLatitude: Double? = null,
+    val startLongitude: Double? = null,
+    val destinationName: String,
+    val destinationAddress: String,
+    val destinationLatitude: Double? = null,
+    val destinationLongitude: Double? = null,
+    val plannedStartTimeMs: Long,
+    val expectedArrivalTimeMs: Long,
+    val actualStartTimeMs: Long? = null,
+    val status: String = "ACTIVE",
+    val isDelayed: Boolean = false
 )
 
 @Entity(
@@ -53,7 +86,7 @@ data class CheckInRecordEntity(
     val responseTimeSeconds: Int = 0,
     val serverCheckinId: Long? = null,
     val scheduledAt: Long = System.currentTimeMillis(),
-    val deadlineAt: Long = System.currentTimeMillis() + 180_000L,
+    val deadlineAt: Long = System.currentTimeMillis() + 360_000L,
     val respondedAt: Long? = null,
     val responseType: String? = "MANUAL_TAP",
     val clientActionId: String? = java.util.UUID.randomUUID().toString(),
@@ -64,6 +97,7 @@ data class CheckInRecordEntity(
 data class IncidentJournalEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
+    val userId: Int = 0,
     val title: String,
     val timestamp: Long = System.currentTimeMillis(),
     val category: String,

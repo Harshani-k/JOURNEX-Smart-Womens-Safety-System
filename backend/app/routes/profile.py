@@ -1,6 +1,7 @@
 import logging
 from flask import Blueprint, request
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from app.utils.decorators import role_required
 from app.services.profile_service import ProfileService
 from app.utils.validators import validate_safety_profile_payload
 from app.utils.response import api_response
@@ -11,7 +12,7 @@ logger = logging.getLogger(__name__)
 profile_bp = Blueprint("profile", __name__)
 
 @profile_bp.route("", methods=["GET"])
-@jwt_required()
+@role_required("USER")
 def get_profile():
     """Retrieve the authenticated user's safety profile."""
     user_id = int(get_jwt_identity())
@@ -24,7 +25,7 @@ def get_profile():
     )
 
 @profile_bp.route("", methods=["POST"])
-@jwt_required()
+@role_required("USER")
 def create_profile():
     """Create a new safety profile for the authenticated user."""
     user_id = int(get_jwt_identity())
@@ -42,7 +43,7 @@ def create_profile():
     )
 
 @profile_bp.route("", methods=["PUT"])
-@jwt_required()
+@role_required("USER")
 def update_profile():
     """Update existing safety profile for the authenticated user."""
     user_id = int(get_jwt_identity())

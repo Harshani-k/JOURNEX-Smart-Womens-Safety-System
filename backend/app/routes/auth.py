@@ -3,7 +3,14 @@ from flask import Blueprint, request
 from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
 from app.extensions import limiter
 from app.services.auth_service import AuthService
-from app.utils.validators import validate_registration_payload, validate_login_payload
+from app.services.password_reset_service import PasswordResetService
+from app.utils.validators import (
+    validate_forgot_password_request_payload,
+    validate_login_payload,
+    validate_registration_payload,
+    validate_reset_password_payload,
+    validate_verify_otp_payload,
+)
 from app.utils.response import api_response
 from app.utils.exceptions import BadRequestException
 
@@ -39,7 +46,8 @@ def login():
 
     result = AuthService.authenticate_user(
         email=cleaned_data["email"],
-        password=cleaned_data["password"]
+        password=cleaned_data["password"],
+        expected_role=cleaned_data.get("role")
     )
     return api_response(
         data=result,
@@ -85,4 +93,70 @@ def logout():
         message="Successfully logged out and revoked session token.",
         status_code=200,
         success=True
+    )
+
+
+@auth_bp.route("/forgot-password/request-otp", methods=["POST"])
+@limiter.limit("5 per minute")
+def forgot_password_request_otp():
+    """Send a 6-digit password reset OTP to the registered mobile number via MSG91."""
+    payload = request.get_json(silent=True)
+    is_valid, error_msg, cleaned_data = validate_forgot_password_request_payload(payload)
+    if not is_valid:
+        raise BadRequestException(error_msg)
+
+    result = PasswordResetService.request_otp(
+        phone_number=cleaned_data["phone_number"],
+        role=cleaned_data.get("role"),
+    )
+    return api_response(
+        data=result,
+        message="OTP sent to your registered mobile number.",
+        status_code=200,
+        success=True,
+    )
+
+
+@auth_bp.route("/forgot-password/verify-otp", methods=["POST"])
+@limiter.limit("10 per minute")
+def forgot_password_verify_otp():
+    """Verify a 6-digit password reset OTP and issue a short-lived reset token."""
+    payload = request.get_json(silent=True)
+    is_valid, error_msg, cleaned_data = validate_verify_otp_payload(payload)
+    if not is_valid:
+        raise BadRequestException(error_msg)
+
+    result = PasswordResetService.verify_otp(
+        phone_number=cleaned_data["phone_number"],
+        otp=cleaned_data["otp"],
+        role=cleaned_data.get("role"),
+    )
+    return api_response(
+        data=result,
+        message="OTP verified successfully.",
+        status_code=200,
+        success=True,
+    )
+
+
+@auth_bp.route("/forgot-password/reset-password", methods=["POST"])
+@limiter.limit("5 per minute")
+def forgot_password_reset():
+    """Update account password after verified OTP and revoke prior active sessions."""
+    payload = request.get_json(silent=True)
+    is_valid, error_msg, cleaned_data = validate_reset_password_payload(payload)
+    if not is_valid:
+        raise BadRequestException(error_msg)
+
+    result = PasswordResetService.reset_password(
+        phone_number=cleaned_data["phone_number"],
+        reset_token=cleaned_data["reset_token"],
+        new_password=cleaned_data["new_password"],
+        role=cleaned_data.get("role"),
+    )
+    return api_response(
+        data=result,
+        message="Password reset successful. Please log in with your new password.",
+        status_code=200,
+        success=True,
     )

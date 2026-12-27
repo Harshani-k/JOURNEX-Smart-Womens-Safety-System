@@ -1,6 +1,7 @@
 import logging
 from flask import Blueprint, request
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from app.utils.decorators import role_required
 from app.services.checkin_service import CheckinService
 from app.utils.validators import (
     validate_checkin_confirm_payload
@@ -13,7 +14,7 @@ logger = logging.getLogger(__name__)
 checkins_bp = Blueprint("checkins", __name__)
 
 @checkins_bp.route("/<int:checkin_id>/confirm", methods=["POST"])
-@jwt_required()
+@role_required("USER")
 def confirm_checkin(checkin_id: int):
     """
     Confirm safety for a scheduled check-in.
@@ -34,7 +35,7 @@ def confirm_checkin(checkin_id: int):
     )
 
 @checkins_bp.route("/<int:checkin_id>/cancel", methods=["POST"])
-@jwt_required()
+@role_required("USER")
 def cancel_checkin(checkin_id: int):
     """
     Cancel an active scheduled check-in.
@@ -49,13 +50,13 @@ def cancel_checkin(checkin_id: int):
     )
 
 @checkins_bp.route("/detect-missed", methods=["POST"])
-@jwt_required()
+@role_required("USER")
 def detect_missed():
     """
     Trigger missed check-in detection sweep.
     Scans overdue scheduled check-ins and marks them MISSED.
     """
-    count = CheckinService.detect_missed_checkins()
+    count = CheckinService.detect_missed_checkins(user_id=int(get_jwt_identity()))
     return api_response(
         data={"missed_count": count},
         message=f"Missed check-in detection sweep complete. {count} overdue check-in(s) marked MISSED.",

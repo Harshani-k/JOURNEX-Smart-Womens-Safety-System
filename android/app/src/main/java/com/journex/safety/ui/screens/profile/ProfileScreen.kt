@@ -20,14 +20,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -38,20 +39,30 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.journex.safety.ui.components.JournexTopAppBar
+import androidx.compose.ui.unit.sp
+import com.journex.safety.ui.components.AppCard
+import com.journex.safety.ui.components.AppDimens
+import com.journex.safety.ui.components.AppTopBar
+import com.journex.safety.ui.components.ErrorState
+import com.journex.safety.ui.components.PrimaryButton
+import com.journex.safety.ui.components.StatusBadge
+import com.journex.safety.ui.theme.EmergencyRed
+import com.journex.safety.ui.theme.EmergencyRedContainer
+import com.journex.safety.ui.theme.GuardianTeal
+import com.journex.safety.ui.theme.GuardianTealContainer
 import com.journex.safety.ui.theme.LavenderBorder
 import com.journex.safety.ui.theme.LavenderPrimary
+import com.journex.safety.ui.theme.LavenderSurface
 import com.journex.safety.ui.theme.PurpleDark
 import com.journex.safety.ui.theme.PurplePrimary
-import kotlinx.coroutines.launch
+import com.journex.safety.ui.theme.WarningAmber
+import com.journex.safety.ui.theme.WarningAmberContainer
 
 @Composable
 fun ProfileScreen(
@@ -59,33 +70,57 @@ fun ProfileScreen(
     onNavigateBack: () -> Unit
 ) {
     val profileEntity by viewModel.profile.collectAsState()
+    val uiState by viewModel.uiState.collectAsState()
 
     var fullName by remember { mutableStateOf("") }
     var bloodGroup by remember { mutableStateOf("") }
     var allergies by remember { mutableStateOf("") }
     var homeAddress by remember { mutableStateOf("") }
     var emergencyNotes by remember { mutableStateOf("") }
+    var emergencyMessage by remember { mutableStateOf("") }
+    var hasEditedName by remember { mutableStateOf(false) }
 
-    LaunchedEffect(profileEntity) {
-        profileEntity?.let { entity ->
-            fullName = entity.fullName
+    LaunchedEffect(profileEntity, uiState.accountFullName) {
+        val entity = profileEntity
+        if (entity != null) {
+            if (!hasEditedName || entity.syncStatus == "SYNCED") {
+                fullName = entity.fullName
+            }
             bloodGroup = entity.bloodGroup
             allergies = entity.allergies
             homeAddress = entity.homeAddress
             emergencyNotes = entity.emergencyNotes
+            emergencyMessage = entity.emergencyMessage
+        } else if (!hasEditedName && fullName.isBlank() && uiState.accountFullName.isNotBlank()) {
+            fullName = uiState.accountFullName
         }
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(uiState.statusMessage) {
+        uiState.statusMessage?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearMessages()
+        }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            JournexTopAppBar(
+            AppTopBar(
                 title = "Personal Safety Profile",
                 canNavigateBack = true,
-                onNavigateBack = onNavigateBack
+                onNavigateBack = onNavigateBack,
+                actions = {
+                    IconButton(onClick = { viewModel.refreshProfile() }) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh Profile",
+                            tint = PurplePrimary
+                        )
+                    }
+                }
             )
         },
         containerColor = MaterialTheme.colorScheme.background
@@ -94,11 +129,25 @@ fun ProfileScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = AppDimens.ScreenPaddingHorizontal)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Spacer(modifier = Modifier.height(4.dp))
+            if (uiState.isLoading) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = PurplePrimary
+                )
+            }
+
+            if (uiState.errorMessage != null) {
+                ErrorState(
+                    message = uiState.errorMessage!!,
+                    onRetry = { viewModel.refreshProfile() }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(2.dp))
 
             // Avatar Header
             Row(
@@ -107,7 +156,7 @@ fun ProfileScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(LavenderPrimary),
                     contentAlignment = Alignment.Center
@@ -116,137 +165,207 @@ fun ProfileScreen(
                         imageVector = Icons.Default.Person,
                         contentDescription = "User Avatar",
                         tint = PurpleDark,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(26.dp)
                     )
                 }
-                Spacer(modifier = Modifier.width(16.dp))
-                Column {
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (fullName.isNotBlank()) fullName else "Traveler Profile",
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp),
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Persisted securely in Room Database",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "Synced securely with JOURNEX account",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                val badgeColors = when (uiState.syncStatus) {
+                    ProfileSyncStatus.SYNCED -> GuardianTealContainer to GuardianTeal
+                    ProfileSyncStatus.SYNCING -> LavenderPrimary to PurpleDark
+                    ProfileSyncStatus.SYNC_FAILED -> EmergencyRedContainer to EmergencyRed
+                    ProfileSyncStatus.LOCAL -> WarningAmberContainer to WarningAmber
+                }
+                StatusBadge(
+                    text = uiState.syncStatus.label,
+                    containerColor = badgeColors.first,
+                    contentColor = badgeColors.second
+                )
+            }
+
+            // Full Name Card
+            AppCard(internalPadding = 12.dp) {
+                OutlinedTextField(
+                    value = fullName,
+                    onValueChange = {
+                        hasEditedName = true
+                        fullName = it
+                    },
+                    label = { Text("Display / Full Legal Name", style = MaterialTheme.typography.bodySmall) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PurplePrimary,
+                        unfocusedBorderColor = LavenderBorder
+                    )
+                )
+            }
+
+            // Custom SOS Message Card
+            AppCard(internalPadding = 12.dp) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = "SOS Message",
+                        tint = PurplePrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Personal SOS Alert Message",
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = emergencyMessage,
+                    onValueChange = { emergencyMessage = it },
+                    label = { Text("Message included in emergency profile", style = MaterialTheme.typography.bodySmall) },
+                    placeholder = { Text("Emergency SOS! Please check my live location.") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    minLines = 2,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PurplePrimary,
+                        unfocusedBorderColor = LavenderBorder
+                    )
+                )
             }
 
             // Medical Information Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = CardDefaults.outlinedCardBorder().copy(
-                    brush = androidx.compose.ui.graphics.SolidColor(LavenderBorder)
-                )
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            AppCard(internalPadding = 12.dp) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.MedicalServices,
-                            contentDescription = "Medical",
-                            tint = PurplePrimary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Medical & Emergency Info",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = bloodGroup,
-                        onValueChange = { bloodGroup = it },
-                        label = { Text("Blood Group") },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                    Icon(
+                        imageVector = Icons.Default.MedicalServices,
+                        contentDescription = "Medical",
+                        tint = PurplePrimary,
+                        modifier = Modifier.size(18.dp)
                     )
-
-                    OutlinedTextField(
-                        value = allergies,
-                        onValueChange = { allergies = it },
-                        label = { Text("Allergies / Critical Conditions") },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                    Text(
+                        text = "Medical & Emergency Info",
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp),
+                        fontWeight = FontWeight.Bold
                     )
                 }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                OutlinedTextField(
+                    value = bloodGroup,
+                    onValueChange = { bloodGroup = it },
+                    label = { Text("Blood Group (e.g. O+, A-)", style = MaterialTheme.typography.bodySmall) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PurplePrimary,
+                        unfocusedBorderColor = LavenderBorder
+                    )
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                OutlinedTextField(
+                    value = allergies,
+                    onValueChange = { allergies = it },
+                    label = { Text("Allergies / Critical Conditions", style = MaterialTheme.typography.bodySmall) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PurplePrimary,
+                        unfocusedBorderColor = LavenderBorder
+                    )
+                )
             }
 
             // Residence & Base Address
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = CardDefaults.outlinedCardBorder().copy(
-                    brush = androidx.compose.ui.graphics.SolidColor(LavenderBorder)
-                )
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            AppCard(internalPadding = 12.dp) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Home,
-                            contentDescription = "Home",
-                            tint = PurplePrimary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Safe Haven / Home Address",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = homeAddress,
-                        onValueChange = { homeAddress = it },
-                        label = { Text("Home Base Address") },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        minLines = 2
+                    Icon(
+                        imageVector = Icons.Default.Home,
+                        contentDescription = "Home",
+                        tint = PurplePrimary,
+                        modifier = Modifier.size(18.dp)
                     )
-
-                    OutlinedTextField(
-                        value = emergencyNotes,
-                        onValueChange = { emergencyNotes = it },
-                        label = { Text("Emergency Responders Note") },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        minLines = 2
+                    Text(
+                        text = "Safe Haven / Home Address",
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp),
+                        fontWeight = FontWeight.Bold
                     )
                 }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                OutlinedTextField(
+                    value = homeAddress,
+                    onValueChange = { homeAddress = it },
+                    label = { Text("Home Base Address", style = MaterialTheme.typography.bodySmall) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    minLines = 2,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PurplePrimary,
+                        unfocusedBorderColor = LavenderBorder
+                    )
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                OutlinedTextField(
+                    value = emergencyNotes,
+                    onValueChange = { emergencyNotes = it },
+                    label = { Text("Emergency Responders Note", style = MaterialTheme.typography.bodySmall) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    minLines = 2,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PurplePrimary,
+                        unfocusedBorderColor = LavenderBorder
+                    )
+                )
             }
 
-            Spacer(modifier = Modifier.weight(1f, fill = false))
+            Spacer(modifier = Modifier.height(6.dp))
 
-            Button(
+            PrimaryButton(
+                text = if (uiState.isSaving) "Saving Profile..." else "Save Profile Changes",
+                icon = Icons.Default.Save,
+                isLoading = uiState.isSaving,
+                enabled = !uiState.isSaving,
                 onClick = {
-                    viewModel.saveProfile(fullName, bloodGroup, allergies, homeAddress, emergencyNotes)
-                    scope.launch {
-                        snackbarHostState.showSnackbar("Safety profile saved to Room database.")
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = PurplePrimary)
-            ) {
-                Icon(imageVector = Icons.Default.Save, contentDescription = "Save")
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Save Profile Changes", fontWeight = FontWeight.Bold, color = Color.White)
-            }
+                    viewModel.saveProfile(
+                        fullName = fullName,
+                        bloodGroup = bloodGroup,
+                        allergies = allergies,
+                        homeAddress = homeAddress,
+                        emergencyNotes = emergencyNotes,
+                        emergencyMessage = emergencyMessage
+                    )
+                }
+            )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
         }
     }
 }

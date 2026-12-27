@@ -6,12 +6,14 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.journex.safety.data.local.dao.ActiveJourneyDao
 import com.journex.safety.data.local.dao.CheckInRecordDao
 import com.journex.safety.data.local.dao.ContactDao
 import com.journex.safety.data.local.dao.IncidentJournalDao
 import com.journex.safety.data.local.dao.JourneyLocationDao
 import com.journex.safety.data.local.dao.JourneyRecordDao
 import com.journex.safety.data.local.dao.SafetyProfileDao
+import com.journex.safety.data.local.entity.ActiveJourneyEntity
 import com.journex.safety.data.local.entity.CheckInRecordEntity
 import com.journex.safety.data.local.entity.ContactEntity
 import com.journex.safety.data.local.entity.IncidentJournalEntity
@@ -32,6 +34,7 @@ import com.journex.safety.data.local.entity.SafetyProfileEntity
         SafetyProfileEntity::class,
         ContactEntity::class,
         JourneyRecordEntity::class,
+        ActiveJourneyEntity::class,
         CheckInRecordEntity::class,
         IncidentJournalEntity::class,
         JourneyLocationEntity::class,
@@ -40,7 +43,7 @@ import com.journex.safety.data.local.entity.SafetyProfileEntity
         EmergencyEventEntity::class,
         EmergencyAlertDispatchEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class JournexDatabase : RoomDatabase() {
@@ -48,6 +51,7 @@ abstract class JournexDatabase : RoomDatabase() {
     abstract fun safetyProfileDao(): SafetyProfileDao
     abstract fun contactDao(): ContactDao
     abstract fun journeyRecordDao(): JourneyRecordDao
+    abstract fun activeJourneyDao(): ActiveJourneyDao
     abstract fun checkInRecordDao(): CheckInRecordDao
     abstract fun incidentJournalDao(): IncidentJournalDao
     abstract fun journeyLocationDao(): JourneyLocationDao
@@ -175,6 +179,48 @@ abstract class JournexDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE safety_profile ADD COLUMN preferredLanguage TEXT NOT NULL DEFAULT 'en'")
+                db.execSQL("ALTER TABLE safety_profile ADD COLUMN emergencyMessage TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE safety_profile ADD COLUMN syncStatus TEXT NOT NULL DEFAULT 'PENDING'")
+
+                db.execSQL("ALTER TABLE trusted_contacts ADD COLUMN serverContactId INTEGER")
+                db.execSQL("ALTER TABLE trusted_contacts ADD COLUMN priority INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE trusted_contacts ADD COLUMN consentStatus TEXT NOT NULL DEFAULT 'PENDING'")
+                db.execSQL("ALTER TABLE trusted_contacts ADD COLUMN inviteCode TEXT")
+                db.execSQL("ALTER TABLE trusted_contacts ADD COLUMN syncStatus TEXT NOT NULL DEFAULT 'PENDING'")
+
+                db.execSQL("ALTER TABLE journey_records ADD COLUMN serverJourneyId INTEGER")
+                db.execSQL("ALTER TABLE journey_records ADD COLUMN journeyTitle TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE journey_records ADD COLUMN startLocationName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE journey_records ADD COLUMN status TEXT NOT NULL DEFAULT 'COMPLETED'")
+
+                db.execSQL("ALTER TABLE incident_journal ADD COLUMN userId INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS active_journeys (
+                        id INTEGER PRIMARY KEY NOT NULL,
+                        serverJourneyId INTEGER NOT NULL,
+                        journeyTitle TEXT NOT NULL,
+                        startLocationName TEXT NOT NULL,
+                        startLocationAddress TEXT NOT NULL,
+                        startLatitude REAL,
+                        startLongitude REAL,
+                        destinationName TEXT NOT NULL,
+                        destinationAddress TEXT NOT NULL,
+                        destinationLatitude REAL,
+                        destinationLongitude REAL,
+                        plannedStartTimeMs INTEGER NOT NULL,
+                        expectedArrivalTimeMs INTEGER NOT NULL,
+                        actualStartTimeMs INTEGER,
+                        status TEXT NOT NULL,
+                        isDelayed INTEGER NOT NULL DEFAULT 0
+                    )
+                """.trimIndent())
+            }
+        }
+
         fun getDatabase(context: Context): JournexDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -182,7 +228,7 @@ abstract class JournexDatabase : RoomDatabase() {
                     JournexDatabase::class.java,
                     "journex_safety.db"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

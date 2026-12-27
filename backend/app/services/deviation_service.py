@@ -83,8 +83,24 @@ class DeviationService:
 
     DEFAULT_CORRIDOR_THRESHOLD_METERS = 300.0
     DEFAULT_MAX_ACCURACY_METERS = 50.0
-    DEFAULT_MIN_CONSECUTIVE_FIXES = 3
+    DEFAULT_MIN_CONSECUTIVE_FIXES = 1
+    DEFAULT_MAX_FIX_AGE_SECONDS = 900  # 15 minutes (rejects truly stale fixes; allows delayed offline sync batches)
+    DEFAULT_MAX_FUTURE_SKEW_SECONDS = 60  # reject timestamps > 60s in the future
     DEFAULT_STOP_THRESHOLD_SECONDS = 600  # 10 minutes
+
+    @staticmethod
+    def _is_valid_coordinate(lat: Any, lon: Any) -> bool:
+        try:
+            f_lat = float(lat)
+            f_lon = float(lon)
+        except (TypeError, ValueError):
+            return False
+        return (
+            math.isfinite(f_lat)
+            and math.isfinite(f_lon)
+            and -90.0 <= f_lat <= 90.0
+            and -180.0 <= f_lon <= 180.0
+        )
 
     @classmethod
     def evaluate_location_fix(
@@ -138,11 +154,15 @@ class DeviationService:
         recent_fixes: Optional[List[JourneyLocation]] = None,
         corridor_threshold: float = DEFAULT_CORRIDOR_THRESHOLD_METERS,
         max_accuracy: float = DEFAULT_MAX_ACCURACY_METERS,
-        min_consecutive: int = DEFAULT_MIN_CONSECUTIVE_FIXES
+        min_consecutive: int = DEFAULT_MIN_CONSECUTIVE_FIXES,
+        reference_time: Optional[datetime] = None,
+        max_fix_age_seconds: int = DEFAULT_MAX_FIX_AGE_SECONDS
     ) -> Optional[SafetyEvent]:
         """
-        Evaluate route deviation using provisional great-circle corridor between origin and destination.
-        Filters out low-accuracy GPS noise and requires multiple consecutive fixes beyond threshold.
+        Evaluate route deviation using the currently available great-circle corridor between
+        journey origin and destination. One valid GPS fix beyond the 300m threshold triggers
+        an event; inaccurate (>50m or <=0), invalid, or stale fixes are rejected.
+        Returning inside the corridor with a valid fix auto-resolves an active deviation.
         """
         # Journey coordinates validation
         if (journey.start_latitude is None or journey.start_longitude is None or
@@ -150,14 +170,46 @@ class DeviationService:
             logger.info("Route corridor unavailable: missing origin or destination coordinates.")
             return None
 
-        accuracy = float(current_fix.get("accuracy", 0.0))
-        # Rule: Ignore inaccurate GPS fixes (e.g. accuracy > 50m)
-        if accuracy > max_accuracy:
-            logger.debug(f"Ignoring inaccurate GPS fix (accuracy {accuracy}m > {max_accuracy}m)")
+        if not (
+            cls._is_valid_coordinate(journey.start_latitude, journey.start_longitude)
+            and cls._is_valid_coordinate(journey.destination_latitude, journey.destination_longitude)
+        ):
+            logger.warning("Route corridor unavailable: invalid origin or destination coordinates on journey %s.", journey.id)
             return None
 
-        p_lat = float(current_fix["latitude"])
-        p_lon = float(current_fix["longitude"])
+        # Validate fix coordinates
+        raw_lat = current_fix.get("latitude")
+        raw_lon = current_fix.get("longitude")
+        if not cls._is_valid_coordinate(raw_lat, raw_lon):
+            logger.debug("Ignoring invalid GPS coordinates in fix: lat=%r lon=%r", raw_lat, raw_lon)
+            return None
+
+        # Validate accuracy: must be finite, strictly positive, and <= max_accuracy (50m)
+        try:
+            accuracy = float(current_fix.get("accuracy", 0.0))
+        except (TypeError, ValueError):
+            logger.debug("Ignoring non-numeric GPS accuracy.")
+            return None
+
+        if not math.isfinite(accuracy) or accuracy <= 0.0 or accuracy > max_accuracy:
+            logger.debug("Ignoring invalid/inaccurate GPS fix (accuracy %sm; required 0 < acc <= %sm)", accuracy, max_accuracy)
+            return None
+
+        # Reject stale or implausibly future-dated fixes when recorded_at is provided
+        now = reference_time or datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+
+        recorded_at = current_fix.get("recorded_at")
+        if isinstance(recorded_at, datetime):
+            fix_ts = recorded_at if recorded_at.tzinfo is not None else recorded_at.replace(tzinfo=timezone.utc)
+            age_seconds = (now - fix_ts).total_seconds()
+            if age_seconds > max_fix_age_seconds or age_seconds < -cls.DEFAULT_MAX_FUTURE_SKEW_SECONDS:
+                logger.debug("Ignoring stale/future GPS fix (age=%.1fs, max=%ss).", age_seconds, max_fix_age_seconds)
+                return None
+
+        p_lat = float(raw_lat)
+        p_lon = float(raw_lon)
 
         distance_from_corridor = point_to_segment_distance(
             p_lat=p_lat, p_lon=p_lon,
@@ -165,51 +217,36 @@ class DeviationService:
             b_lat=journey.destination_latitude, b_lon=journey.destination_longitude
         )
 
-        # Check if current fix is deviated beyond corridor threshold
-        if distance_from_corridor <= corridor_threshold:
-            # Not deviated: If there is an existing ACTIVE route deviation, we do not resolve automatically,
-            # but user can resolve or acknowledge it.
-            return None
-
-        # Fix exceeds threshold. Now verify consecutive deviation fixes to avoid transient noise.
-        # Fetch the most recent historical fixes if not provided
-        if recent_fixes is None:
-            recent_fixes = JourneyLocation.query.filter_by(journey_id=journey.id)\
-                .order_by(JourneyLocation.recorded_at.desc())\
-                .limit(min_consecutive * 2).all()
-
-        # Count consecutive fixes that exceed the threshold with acceptable accuracy
-        deviated_count = 1  # current fix counts as 1
-        for fix in recent_fixes:
-            if fix.accuracy > max_accuracy:
-                continue  # skip poor accuracy in historical window
-            dist = point_to_segment_distance(
-                p_lat=fix.latitude, p_lon=fix.longitude,
-                a_lat=journey.start_latitude, a_lon=journey.start_longitude,
-                b_lat=journey.destination_latitude, b_lon=journey.destination_longitude
-            )
-            if dist > corridor_threshold:
-                deviated_count += 1
-            else:
-                break  # consecutive chain broken
-
-        if deviated_count < min_consecutive:
-            logger.info(f"Deviation detected ({distance_from_corridor:.1f}m), but only {deviated_count}/{min_consecutive} consecutive fixes. Transient noise filtered.")
-            return None
-
-        # Check for existing ACTIVE event for this journey and type to prevent duplicate incidents
-        existing_event = SafetyEvent.query.filter_by(
-            journey_id=journey.id,
-            event_type="ROUTE_DEVIATION",
-            status="ACTIVE"
+        # Check for existing open event (ACTIVE or ACKNOWLEDGED) to prevent duplicate incidents
+        existing_event = SafetyEvent.query.filter(
+            SafetyEvent.journey_id == journey.id,
+            SafetyEvent.event_type == "ROUTE_DEVIATION",
+            SafetyEvent.status.in_(["ACTIVE", "ACKNOWLEDGED"])
         ).first()
 
-        now = datetime.now(timezone.utc)
+        # Check if current valid fix is inside the permitted corridor
+        if distance_from_corridor <= corridor_threshold:
+            if existing_event:
+                existing_event.status = "RESOLVED"
+                existing_event.resolved_at = now
+                existing_event.resolution_notes = "Auto-resolved: valid GPS fix returned within the planned route corridor."
+                existing_event.updated_at = now
+                db.session.commit()
+                logger.info(
+                    "Resolved ROUTE_DEVIATION event %s for journey %s after returning to corridor (%.1fm).",
+                    existing_event.id, journey.id, distance_from_corridor
+                )
+            return None
+
+        # A single valid fix beyond the corridor is sufficient. Accuracy, coordinate, and
+        # staleness filtering above remain mandatory.
+        deviated_count = 1
+
         severity = "HIGH" if distance_from_corridor > (corridor_threshold * 2) else "MEDIUM"
-        reason = f"Route deviation detected: {round(distance_from_corridor)}m from planned corridor ({deviated_count} consecutive observations)."
+        reason = f"Route deviation detected: {round(distance_from_corridor)}m from the available route corridor (one valid GPS observation)."
 
         if existing_event:
-            # Update existing active incident with latest evidence
+            # Update existing open incident with latest evidence (no duplicate event/alert)
             existing_event.deviation_distance = distance_from_corridor
             existing_event.consecutive_count = deviated_count
             existing_event.latitude = p_lat
@@ -256,6 +293,10 @@ class DeviationService:
         """
         p_lat = float(current_fix["latitude"])
         p_lon = float(current_fix["longitude"])
+        current_accuracy = float(current_fix.get("accuracy", 0.0))
+        if current_accuracy <= 0 or current_accuracy > cls.DEFAULT_MAX_ACCURACY_METERS:
+            logger.debug("Ignoring unexpected-stop evaluation for inaccurate GPS fix (%sm).", current_accuracy)
+            return None
 
         # Check proximity to destination: if within 100m, it's destination arrival
         if journey.destination_latitude is not None and journey.destination_longitude is not None:
@@ -283,6 +324,9 @@ class DeviationService:
         for fix in reversed(recent_fixes):
             disp = haversine_distance(anchor_lat, anchor_lon, fix.latitude, fix.longitude)
             speed = fix.speed if fix.speed is not None else 0.0
+            accuracy = fix.accuracy if fix.accuracy is not None else 0.0
+            if accuracy <= 0 or accuracy > cls.DEFAULT_MAX_ACCURACY_METERS:
+                break
             if disp <= 25.0 and speed < 1.0:
                 stationary_cluster.append(fix)
             else:

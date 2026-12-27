@@ -9,6 +9,7 @@ from app.models.safety_event import SafetyEvent, VALID_EVENT_TYPES, VALID_EVENT_
 from app.models.risk_analysis import RiskAnalysis, VALID_RISK_CATEGORIES
 from app.models.emergency_event import EmergencyEvent, VALID_TRIGGER_TYPES, VALID_EMERGENCY_STATUSES
 from app.models.emergency_alert_dispatch import EmergencyAlertDispatch, VALID_DISPATCH_CHANNELS, VALID_DISPATCH_STATUSES
+from app.models.password_reset_otp import PasswordResetOTP
 
 __all__ = [
     "User",
@@ -29,5 +30,6 @@ __all__ = [
     "VALID_EMERGENCY_STATUSES",
     "EmergencyAlertDispatch",
     "VALID_DISPATCH_CHANNELS",
-    "VALID_DISPATCH_STATUSES"
+    "VALID_DISPATCH_STATUSES",
+    "PasswordResetOTP"
 ]

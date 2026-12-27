@@ -260,6 +260,8 @@ def test_rate_limiting_on_login():
     import app.models
 
     app = create_app("testing")
+    app.config["RATELIMIT_ENABLED"] = True
+    limiter.init_app(app)
     limiter.enabled = True
     client = app.test_client()
 
@@ -280,4 +282,144 @@ def test_rate_limiting_on_login():
 
     # Reset limiter for subsequent tests
     limiter.enabled = False
+
+def test_empty_email_login_validation(client):
+    """Verify empty or missing email/phone returns 400 Bad Request."""
+    resp1 = client.post("/api/v1/auth/login", json={"email": "", "password": "Password123"})
+    assert resp1.status_code == 400
+    assert resp1.get_json()["success"] is False
+
+    resp2 = client.post("/api/v1/auth/login", json={"password": "Password123"})
+    assert resp2.status_code == 400
+    assert resp2.get_json()["success"] is False
+
+def test_empty_password_login_validation(client):
+    """Verify empty or whitespace password returns 400 Bad Request."""
+    resp1 = client.post("/api/v1/auth/login", json={"email": "user@example.com", "password": ""})
+    assert resp1.status_code == 400
+    assert resp1.get_json()["success"] is False
+
+    resp2 = client.post("/api/v1/auth/login", json={"email": "user@example.com", "password": "   "})
+    assert resp2.status_code == 400
+    assert resp2.get_json()["success"] is False
+
+def test_invalid_email_format_login(client):
+    """Verify malformed email formats return 400 Bad Request during login."""
+    bad_emails = ["notanemail", "user@", "@domain.com", "spaces in@mail.com"]
+    for bad_email in bad_emails:
+        resp = client.post("/api/v1/auth/login", json={"email": bad_email, "password": "Password123"})
+        assert resp.status_code == 400
+        assert resp.get_json()["success"] is False
+
+def test_user_attempting_parent_login_rejected(client):
+    """Verify a USER role account cannot log in via the PARENT portal (403 Forbidden)."""
+    user_payload = {
+        "full_name": "Standard User",
+        "email": "standard.user@example.com",
+        "phone_number": "+919876543231",
+        "password": "UserPass123",
+        "role": "USER"
+    }
+    client.post("/api/v1/auth/register", json=user_payload)
+
+    # Attempt login requesting PARENT role
+    resp = client.post("/api/v1/auth/login", json={
+        "email": "standard.user@example.com",
+        "password": "UserPass123",
+        "role": "PARENT"
+    })
+    assert resp.status_code == 403
+    data = resp.get_json()
+    assert data["success"] is False
+    assert "Role unauthorized" in data["message"]
+
+def test_parent_attempting_user_login_rejected(client):
+    """Verify a PARENT role account cannot log in via the USER portal (403 Forbidden)."""
+    parent_payload = {
+        "full_name": "Guardian Parent",
+        "email": "guardian.parent@example.com",
+        "phone_number": "+919876543232",
+        "password": "ParentPass123",
+        "role": "PARENT"
+    }
+    client.post("/api/v1/auth/register", json=parent_payload)
+
+    # Attempt login requesting USER role
+    resp = client.post("/api/v1/auth/login", json={
+        "email": "guardian.parent@example.com",
+        "password": "ParentPass123",
+        "role": "USER"
+    })
+    assert resp.status_code == 403
+    data = resp.get_json()
+    assert data["success"] is False
+    assert "Role unauthorized" in data["message"]
+
+def test_disabled_account_login_rejected(client, app):
+    """Verify that disabled accounts receive 403 Forbidden upon login."""
+    from app.extensions import db
+    from app.models.user import User
+
+    payload = {
+        "full_name": "Disabled Account",
+        "email": "disabled.user@example.com",
+        "phone_number": "+919876543233",
+        "password": "DisabledPass123"
+    }
+    client.post("/api/v1/auth/register", json=payload)
+
+    # Deactivate user in database
+    with app.app_context():
+        u = User.query.filter_by(email="disabled.user@example.com").first()
+        u.is_active = False
+        db.session.commit()
+
+    resp = client.post("/api/v1/auth/login", json={
+        "email": "disabled.user@example.com",
+        "password": "DisabledPass123"
+    })
+    assert resp.status_code == 403
+    data = resp.get_json()
+    assert data["success"] is False
+    assert "disabled" in data["message"].lower()
+
+def test_duplicate_phone_number_rejection(client):
+    """Verify registering with duplicate phone number returns 409 Conflict."""
+    payload1 = {
+        "full_name": "First User",
+        "email": "first.user@example.com",
+        "phone_number": "+919876543234",
+        "password": "FirstPassword123"
+    }
+    resp1 = client.post("/api/v1/auth/register", json=payload1)
+    assert resp1.status_code == 201
+
+    payload2 = {
+        "full_name": "Second User",
+        "email": "different.email@example.com",
+        "phone_number": "+919876543234",  # Duplicate phone
+        "password": "SecondPassword123"
+    }
+    resp2 = client.post("/api/v1/auth/register", json=payload2)
+    assert resp2.status_code == 409
+    data = resp2.get_json()
+    assert data["success"] is False
+    assert "phone number" in data["message"].lower()
+
+def test_phone_number_login_success(client):
+    """Verify registered user can log in using their phone number."""
+    payload = {
+        "full_name": "Phone Login User",
+        "email": "phone.login@example.com",
+        "phone_number": "+919876543235",
+        "password": "PhonePassword123"
+    }
+    client.post("/api/v1/auth/register", json=payload)
+
+    login_resp = client.post("/api/v1/auth/login", json={
+        "email": "+919876543235",
+        "password": "PhonePassword123"
+    })
+    assert login_resp.status_code == 200
+    assert login_resp.get_json()["success"] is True
 

@@ -2,7 +2,21 @@ from datetime import datetime, timezone
 from app.extensions import db
 
 VALID_DISPATCH_CHANNELS = ("SMS", "CALL_INTENT", "PUSH_NOTIFICATION")
-VALID_DISPATCH_STATUSES = ("PENDING", "SENT", "DELIVERED", "FAILED", "ACKNOWLEDGED")
+VALID_DISPATCH_STATUSES = (
+    # Phase 11 Standard Emergency Dispatch Lifecycle Statuses
+    "ALERT_CREATED",
+    "ALERT_QUEUED",
+    "DELIVERY_ATTEMPTED",
+    "DELIVERY_CONFIRMED",
+    "DELIVERY_FAILED",
+    "MOCK_LOGGED",
+    # Backward-compatible statuses preserved for test suites
+    "PENDING",
+    "SENT",
+    "DELIVERED",
+    "FAILED",
+    "ACKNOWLEDGED"
+)
 
 class EmergencyAlertDispatch(db.Model):
     """
@@ -63,6 +77,7 @@ class EmergencyAlertDispatch(db.Model):
 
     def to_dict(self) -> dict:
         """Safe serialization of alert dispatch status."""
+        is_mock = self.status == "MOCK_LOGGED" or (self.provider_message_id or "").startswith("mock_sms_")
         return {
             "id": self.id,
             "emergency_event_id": self.emergency_event_id,
@@ -72,6 +87,7 @@ class EmergencyAlertDispatch(db.Model):
             "escalation_level": self.escalation_level,
             "channel": self.channel,
             "status": self.status,
+            "is_mock": is_mock,
             "provider_message_id": self.provider_message_id,
             "retry_count": self.retry_count,
             "max_retries": self.max_retries,

@@ -14,20 +14,27 @@ class JourneyDelayService:
     """
 
     @staticmethod
-    def detect_delayed_journeys(reference_time: Optional[datetime] = None) -> int:
+    def detect_delayed_journeys(
+        reference_time: Optional[datetime] = None,
+        user_id: Optional[int] = None
+    ) -> int:
         """
         Identifies ACTIVE journeys that have exceeded their expected arrival time
         and flags them as delayed. Idempotent: skips already flagged journeys.
+        When user_id is provided, strictly scopes the sweep to that user's journeys.
         """
         now = reference_time or datetime.now(timezone.utc)
         if now.tzinfo is None:
             now = now.replace(tzinfo=timezone.utc)
 
-        delayed_journeys = Journey.query.filter(
+        query = Journey.query.filter(
             Journey.status == "ACTIVE",
             Journey.is_delayed == False,
             Journey.expected_arrival_time < now
-        ).all()
+        )
+        if user_id is not None:
+            query = query.filter(Journey.user_id == user_id)
+        delayed_journeys = query.all()
 
         count = 0
         for journey in delayed_journeys:
