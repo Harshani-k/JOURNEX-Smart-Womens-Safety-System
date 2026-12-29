@@ -25,8 +25,10 @@ RUN if [ ! -f app/ml/models/risk_model.joblib ]; then \
       python -m app.ml.train; \
     fi
 
-# Run as unprivileged user
-RUN useradd --create-home --shell /bin/sh journex && chown -R journex:journex /app
+# Run as unprivileged user with writable instance directory (for optional internal SQLite)
+RUN mkdir -p /app/instance \
+    && useradd --create-home --shell /bin/sh journex \
+    && chown -R journex:journex /app
 USER journex
 
 EXPOSE 5000
@@ -34,4 +36,4 @@ EXPOSE 5000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD curl -fsS "http://127.0.0.1:${PORT}/api/v1/health" || exit 1
 
-CMD ["sh", "-c", "flask db upgrade && exec gunicorn --bind 0.0.0.0:${PORT:-5000} --workers ${GUNICORN_WORKERS:-2} --threads ${GUNICORN_THREADS:-4} --timeout ${GUNICORN_TIMEOUT:-60} --access-logfile - --error-logfile - wsgi:application"]
+CMD ["python", "scripts/init_render_db.py", "--serve"]
