@@ -12,12 +12,14 @@ def _parse_cors_origins(raw: str | None) -> list[str]:
 
 
 def _normalize_database_url(raw: str | None) -> str | None:
-    """Normalizes legacy postgres:// URIs to postgresql+psycopg2:// for SQLAlchemy 2.x."""
+    """Normalizes postgres:// and postgresql:// URIs to postgresql+psycopg2:// for SQLAlchemy 2.x."""
     if not raw:
         return raw
     url = raw.strip()
     if url.startswith("postgres://"):
         return "postgresql+psycopg2://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg2://" + url[len("postgresql://"):]
     return url
 
 
@@ -51,8 +53,7 @@ class DevelopmentConfig(BaseConfig):
     DEBUG = True
     TESTING = False
     # Defaults to SQLite in instance/journex.db unless overridden by DATABASE_URL
-    SQLALCHEMY_DATABASE_URI = os.getenv(
-        "DATABASE_URL",
+    SQLALCHEMY_DATABASE_URI = _normalize_database_url(os.getenv("DATABASE_URL")) or (
         f"sqlite:///{BASE_DIR / 'instance' / 'journex.db'}"
     )
     CORS_ORIGINS = _parse_cors_origins(os.getenv("CORS_ORIGINS")) or [

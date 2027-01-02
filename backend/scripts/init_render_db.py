@@ -112,6 +112,11 @@ def run_migrations(database_url: str, is_sqlite: bool) -> None:
     if str(BACKEND_DIR) not in sys.path:
         sys.path.insert(0, str(BACKEND_DIR))
 
+    if database_url.startswith("postgres://"):
+        database_url = "postgresql+psycopg2://" + database_url[len("postgres://"):]
+    elif database_url.startswith("postgresql://"):
+        database_url = "postgresql+psycopg2://" + database_url[len("postgresql://"):]
+
     os.environ["DATABASE_URL"] = database_url
     prev_flask_env = os.environ.get("FLASK_ENV")
     os.environ["FLASK_ENV"] = "development"
