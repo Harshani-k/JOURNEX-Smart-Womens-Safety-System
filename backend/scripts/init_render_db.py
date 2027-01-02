@@ -109,24 +109,26 @@ def ensure_ml_model() -> None:
 
 
 def run_migrations(database_url: str, is_sqlite: bool) -> None:
-    env = os.environ.copy()
-    env["DATABASE_URL"] = database_url
-    env.setdefault("FLASK_APP", "wsgi:application")
+    if str(BACKEND_DIR) not in sys.path:
+        sys.path.insert(0, str(BACKEND_DIR))
 
-    # For migration CLI only, avoid failing if caller has not finished setting runtime CORS/Redis
-    # while running a standalone DB bootstrap check. Real gunicorn start still enforces ProductionConfig.
-    if _truthy("DB_INIT_STANDALONE"):
-        env.setdefault("FLASK_ENV", "development")
+    os.environ["DATABASE_URL"] = database_url
+    prev_flask_env = os.environ.get("FLASK_ENV")
+    os.environ["FLASK_ENV"] = "development"
+    try:
+        from flask_migrate import upgrade
+        from app import create_app
 
-    print("[INFO] Applying Alembic database migrations (flask db upgrade)...")
-    result = subprocess.run(
-        [sys.executable, "-m", "flask", "db", "upgrade"],
-        cwd=str(BACKEND_DIR),
-        env=env,
-        text=True,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"flask db upgrade failed with exit code {result.returncode}")
+        app = create_app("development")
+        app.config["SQLALCHEMY_DATABASE_URI"] = database_url
+        print("[INFO] Applying Alembic database migrations (flask_migrate.upgrade)...")
+        with app.app_context():
+            upgrade(directory=str(BACKEND_DIR / "migrations"))
+    finally:
+        if prev_flask_env is None:
+            os.environ.pop("FLASK_ENV", None)
+        else:
+            os.environ["FLASK_ENV"] = prev_flask_env
 
     # Verify all 12 relational tables exist
     engine = create_engine(database_url)
