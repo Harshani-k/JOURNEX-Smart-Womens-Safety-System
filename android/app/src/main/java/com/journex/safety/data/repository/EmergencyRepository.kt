@@ -22,6 +22,10 @@ class EmergencyRepository(
     private val dispatchDao = database.emergencyAlertDispatchDao()
     private val emergencyApi = RetrofitClient.emergencyApi
 
+    @Volatile
+    var lastLiveTrackingUrl: String? = null
+        private set
+
     fun getActiveEmergencyFlow(): Flow<EmergencyEventEntity?> {
         return emergencyDao.getActiveEmergencyFlow()
     }
@@ -80,6 +84,7 @@ class EmergencyRepository(
 
             if (response.isSuccessful && response.body()?.data != null) {
                 val dto = response.body()!!.data!!
+                lastLiveTrackingUrl = dto.liveTrackingUrl
                 emergencyDao.markSynced(localId, dto.id)
 
                 val dispatchEntities = dto.dispatches.map { d ->

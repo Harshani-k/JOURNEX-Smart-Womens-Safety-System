@@ -62,7 +62,8 @@ android {
 
     buildTypes {
         debug {
-            val devUrl = project.findProperty("devApiUrl") as? String ?: "http://127.0.0.1:5000/"
+            val devUrl = project.findProperty("devApiUrl") as? String
+                ?: "https://journex-smart-womens-safety-system.onrender.com/"
             buildConfigField("String", "BASE_URL", "\"$devUrl\"")
             buildConfigField("Boolean", "IS_PRODUCTION", "false")
         }

@@ -12,6 +12,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import com.journex.safety.JournexApp
 import com.journex.safety.MainActivity
 import com.journex.safety.R
 import com.journex.safety.data.local.JournexDatabase
@@ -147,19 +148,34 @@ class JourneyTrackingService : Service() {
             shakeDetector?.stop()
             shakeDetector = ShakeDetector(this) {
                 serviceScope.launch {
-                    val contacts = JournexDatabase.getDatabase(this@JourneyTrackingService).contactDao().getAllContacts()
-                    val smsBody = SmsAndCallHelper.buildEmergencySmsBody(
-                        userName = sessionManager.getFullName() ?: "Traveler",
-                        triggerType = "SHAKE_SOS",
-                        latitude = null,
-                        longitude = null
+                    val db = JournexDatabase.getDatabase(this@JourneyTrackingService)
+                    val lastFix = locationManager.currentLocation.value
+                    val appInstance = applicationContext as? JournexApp
+                    val sosResult = appInstance?.emergencyRepository?.triggerEmergencySos(
+                        journeyId = currentJourneyId.takeIf { it > 0L },
+                        triggerType = "SILENT_ALERT",
+                        latitude = lastFix?.latitude,
+                        longitude = lastFix?.longitude,
+                        accuracy = lastFix?.accuracy
                     )
+                    val contacts = db.contactDao().getAllContacts()
                     if (privacyPreferences.isOfflineSmsFallbackEnabled()) {
+                        val smsBody = SmsAndCallHelper.buildEmergencySmsBody(
+                            userName = sessionManager.getFullName() ?: "Traveler",
+                            triggerType = "SHAKE_SOS",
+                            latitude = lastFix?.latitude,
+                            longitude = lastFix?.longitude,
+                            trackingUrl = appInstance?.emergencyRepository?.lastLiveTrackingUrl
+                        )
                         SmsAndCallHelper.sendOfflineEmergencySms(
                             this@JourneyTrackingService,
                             contacts.map { it.phone },
                             smsBody
                         )
+                    }
+                    val primary = contacts.firstOrNull { it.isPrimary } ?: contacts.firstOrNull()
+                    if (primary != null) {
+                        SmsAndCallHelper.placeEmergencyCall(this@JourneyTrackingService, primary.phone)
                     }
                     val note = buildNotification("Shake SOS triggered! Notifying guardians.")
                     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

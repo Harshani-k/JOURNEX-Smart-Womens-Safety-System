@@ -223,12 +223,18 @@ class DashboardViewModel(
         }
     }
 
-    fun triggerEmergencySos(journeyId: Long? = _uiState.value.activeJourneyId, latitude: Double? = null, longitude: Double? = null) {
+    fun triggerEmergencySos(
+        journeyId: Long? = _uiState.value.activeJourneyId,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        onComplete: ((String?) -> Unit)? = null
+    ) {
         val repo = emergencyRepository
         if (repo == null) {
             _uiState.update {
                 it.copy(snackbarMessage = "Emergency service unavailable. No alert was sent — call emergency services directly.")
             }
+            onComplete?.invoke(null)
             return
         }
 
@@ -246,10 +252,12 @@ class DashboardViewModel(
                     "OFFLINE — SOS NOT YET DELIVERED. Queued locally and will retry when internet returns."
                 }
                 _uiState.update { it.copy(snackbarMessage = msg) }
+                onComplete?.invoke(repo.lastLiveTrackingUrl)
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(snackbarMessage = err.localizedMessage ?: "SOS alert was not delivered. Call emergency services directly.")
                 }
+                onComplete?.invoke(null)
             }
         }
     }

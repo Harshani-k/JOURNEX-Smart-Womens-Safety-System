@@ -103,7 +103,7 @@ class DestinationPickerViewModelTest {
     }
 
     @Test
-    fun testTypingDoesNotTriggerSearchUntilExplicitSubmit() = runTest {
+    fun testDebouncedTypingAndExplicitSubmitTriggerSearch() = runTest(testDispatcher) {
         val fake = FakeOsmDataSource()
         val vm = JourneySetupViewModel(fake)
 
@@ -111,10 +111,13 @@ class DestinationPickerViewModelTest {
         vm.onSearchQueryChanged("P")
         vm.onSearchQueryChanged("PS")
         vm.onSearchQueryChanged("PSG College")
-        advanceTimeBy(3000L)
+        advanceTimeBy(300L)
+        assertEquals("Search must wait for typing debounce", 0, fake.searchCallCount)
+
+        advanceTimeBy(500L)
         advanceUntilIdle()
 
-        assertEquals("Submit-based search must not fire on keystrokes", 0, fake.searchCallCount)
+        assertEquals("Debounced typing must fire exactly once for rapid keystrokes", 1, fake.searchCallCount)
 
         fake.searchResult = Result.success(
             listOf(
@@ -130,10 +133,10 @@ class DestinationPickerViewModelTest {
             )
         )
 
-        vm.submitSearch()
+        vm.submitSearch(force = true)
         advanceUntilIdle()
 
-        assertEquals(1, fake.searchCallCount)
+        assertEquals(2, fake.searchCallCount)
         assertEquals("PSG College", fake.lastSearchQuery)
         assertEquals(1, vm.uiState.value.suggestions.size)
     }
@@ -203,7 +206,7 @@ class DestinationPickerViewModelTest {
         val fake = FakeOsmDataSource()
         val vm = JourneySetupViewModel(fake)
         vm.onSearchQueryChanged("a")
-        vm.submitSearch()
+        vm.submitSearch(force = true)
         advanceUntilIdle()
 
         assertEquals(0, fake.searchCallCount)
@@ -218,7 +221,7 @@ class DestinationPickerViewModelTest {
 
         vm.openDestinationPicker()
         vm.onSearchQueryChanged("zzznonexistentplace")
-        vm.submitSearch()
+        vm.submitSearch(force = true)
         advanceUntilIdle()
 
         assertTrue(vm.uiState.value.hasSearched)
@@ -227,7 +230,7 @@ class DestinationPickerViewModelTest {
 
         fake.searchResult = Result.failure(Exception("Nominatim search rate limit reached."))
         vm.onSearchQueryChanged("Anna University")
-        vm.submitSearch()
+        vm.submitSearch(force = true)
         advanceUntilIdle()
 
         assertEquals("Nominatim search rate limit reached.", vm.uiState.value.searchError)

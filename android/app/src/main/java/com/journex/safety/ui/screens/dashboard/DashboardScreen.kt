@@ -1,6 +1,15 @@
 package com.journex.safety.ui.screens.dashboard
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.journex.safety.JournexApp
+import com.journex.safety.data.security.PrivacyPreferences
+import com.journex.safety.utils.SmsAndCallHelper
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,6 +82,19 @@ fun DashboardScreen(
     onNavigateToPrivacy: () -> Unit,
     onLogout: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val privacyPrefs = remember { PrivacyPreferences(context) }
+    val smsPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    LaunchedEffect(Unit) {
+        if (privacyPrefs.isOfflineSmsFallbackEnabled() && !SmsAndCallHelper.hasSmsPermission(context)) {
+            smsPermLauncher.launch(Manifest.permission.SEND_SMS)
+        }
+    }
+
     val uiState by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -230,7 +252,26 @@ fun DashboardScreen(
             item {
                 SosEmergencyButton(
                     onEmergencyTriggered = {
-                        viewModel.triggerEmergencySos()
+                        viewModel.triggerEmergencySos { trackingUrl ->
+                            if (privacyPrefs.isOfflineSmsFallbackEnabled()) {
+                                scope.launch {
+                                    val app = context.applicationContext as JournexApp
+                                    val contacts = app.database.contactDao().getAllContacts()
+                                    val smsBody = SmsAndCallHelper.buildEmergencySmsBody(
+                                        userName = app.sessionManager.getFullName() ?: "Traveler",
+                                        triggerType = "MANUAL_SOS",
+                                        latitude = null,
+                                        longitude = null,
+                                        trackingUrl = trackingUrl ?: app.emergencyRepository.lastLiveTrackingUrl
+                                    )
+                                    SmsAndCallHelper.sendOfflineEmergencySms(
+                                        context = context,
+                                        phoneNumbers = contacts.map { it.phone },
+                                        message = smsBody
+                                    )
+                                }
+                            }
+                        }
                     }
                 )
             }

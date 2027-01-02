@@ -272,9 +272,12 @@ fun PrivacyScreen(
                     }
                     Switch(
                         checked = shakeToSos,
-                        onCheckedChange = {
-                            shakeToSos = it
-                            privacyPrefs.setShakeToSosEnabled(it)
+                        onCheckedChange = { enabled ->
+                            shakeToSos = enabled
+                            privacyPrefs.setShakeToSosEnabled(enabled)
+                            if (enabled && !SmsAndCallHelper.hasCallPermission(context)) {
+                                callPermLauncher.launch(Manifest.permission.CALL_PHONE)
+                            }
                         },
                         colors = SwitchDefaults.colors(checkedThumbColor = PurplePrimary)
                     )

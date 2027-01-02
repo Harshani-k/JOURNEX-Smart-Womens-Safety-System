@@ -7,6 +7,7 @@ provider integration, delivery status tracking, and cancellation safeguards.
 """
 
 import logging
+import os
 from datetime import datetime, timezone
 from app.extensions import db
 from app.models.user import User
@@ -251,7 +252,24 @@ class EmergencyService:
         data["dispatches"] = [d.to_dict() for d in dispatches]
         data["provider_mode"] = getattr(provider, "provider_name", "MOCK")
         data["real_sms_enabled"] = not getattr(provider, "is_mock", True)
+        data["live_tracking_url"] = EmergencyService._build_live_tracking_url(event.journey_id, user_id)
         return data
+
+    @staticmethod
+    def _build_live_tracking_url(journey_id: int | None, user_id: int) -> str | None:
+        if not journey_id:
+            return None
+        try:
+            from app.routes.tracking import generate_tracking_token
+            token = generate_tracking_token(journey_id, user_id)
+            base_url = os.getenv(
+                "PUBLIC_BASE_URL",
+                "https://journex-smart-womens-safety-system.onrender.com",
+            ).strip().rstrip("/")
+            return f"{base_url}/track/{token}"
+        except Exception as exc:
+            logger.warning("[EmergencyService] Unable to generate live tracking URL: %s", exc)
+            return None
 
     @staticmethod
     def get_delivery_status(event_id: int, user_id: int) -> dict:
@@ -336,11 +354,13 @@ class EmergencyService:
 
         time_str = event.trigger_timestamp.strftime("%Y-%m-%d %H:%M:%S UTC") if event.trigger_timestamp else "Recent"
         user_contact = user.phone_number or "the traveler"
+        live_track_url = EmergencyService._build_live_tracking_url(event.journey_id, user.id)
+        track_part = f" Live Track: {live_track_url}." if live_track_url else ""
 
         # Standardized emergency message
         sos_msg = (
             f"JOURNEX EMERGENCY ALERT: An SOS ({event.trigger_type}) has been triggered by {user_name}. "
-            f"{loc_text}. Time: {time_str}. Please contact the user immediately at {user_contact}."
+            f"{loc_text}.{track_part} Time: {time_str}. Please contact the user immediately at {user_contact}."
         )
 
         template_vars = {

@@ -148,10 +148,17 @@ fun ActiveJourneyScreen(
         hasNotificationPerm = granted
     }
 
-    // Request POST_NOTIFICATIONS once on Android 13+ so safety alerts & FGS notice are visible
+    val smsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    // Request POST_NOTIFICATIONS & SEND_SMS once so safety alerts & automatic SIM SMS work immediately
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPerm) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (privacyPrefs.isOfflineSmsFallbackEnabled() && !SmsAndCallHelper.hasSmsPermission(context)) {
+            smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
         }
     }
 
@@ -1196,29 +1203,31 @@ fun ActiveJourneyScreen(
                             accuracy = currentLiveFix?.accuracy
                         )
                         res.onSuccess { ev ->
-                            val msg = if (ev.syncStatus == "SYNCED") {
-                                "Emergency event recorded on server. Check delivery status per contact."
-                            } else {
-                                var simSent = 0
-                                if (privacyPrefs.isOfflineSmsFallbackEnabled()) {
-                                    val contacts = app.database.contactDao().getAllContacts()
-                                    val smsBody = SmsAndCallHelper.buildEmergencySmsBody(
-                                        userName = app.sessionManager.getFullName() ?: "Traveler",
-                                        triggerType = "MANUAL_SOS",
-                                        latitude = currentLiveFix?.latitude,
-                                        longitude = currentLiveFix?.longitude
-                                    )
-                                    simSent = SmsAndCallHelper.sendOfflineEmergencySms(
-                                        context = context,
-                                        phoneNumbers = contacts.map { it.phone },
-                                        message = smsBody
-                                    )
-                                }
-                                if (simSent > 0) {
+                            var simSent = 0
+                            if (privacyPrefs.isOfflineSmsFallbackEnabled()) {
+                                val contacts = app.database.contactDao().getAllContacts()
+                                val smsBody = SmsAndCallHelper.buildEmergencySmsBody(
+                                    userName = app.sessionManager.getFullName() ?: "Traveler",
+                                    triggerType = "MANUAL_SOS",
+                                    latitude = currentLiveFix?.latitude,
+                                    longitude = currentLiveFix?.longitude,
+                                    trackingUrl = app.emergencyRepository.lastLiveTrackingUrl
+                                )
+                                simSent = SmsAndCallHelper.sendOfflineEmergencySms(
+                                    context = context,
+                                    phoneNumbers = contacts.map { it.phone },
+                                    message = smsBody
+                                )
+                            }
+                            val msg = when {
+                                ev.syncStatus == "SYNCED" && simSent > 0 ->
+                                    "SOS recorded on server & sent via SIM SMS to $simSent guardian(s)."
+                                ev.syncStatus == "SYNCED" ->
+                                    "Emergency event recorded on server. Check delivery status per contact."
+                                simSent > 0 ->
                                     "OFFLINE — Sent SIM SMS to $simSent guardian(s) and queued SOS for server sync."
-                                } else {
+                                else ->
                                     "OFFLINE — SOS NOT YET DELIVERED. Queued locally and will retry when connected."
-                                }
                             }
                             snackbarHostState.showSnackbar(msg)
                         }.onFailure { err ->
@@ -1242,29 +1251,31 @@ fun ActiveJourneyScreen(
                             accuracy = currentLiveFix?.accuracy
                         )
                         res.onSuccess { ev ->
-                            val msg = if (ev.syncStatus == "SYNCED") {
-                                "Silent safety alert recorded on server."
-                            } else {
-                                var simSent = 0
-                                if (privacyPrefs.isOfflineSmsFallbackEnabled()) {
-                                    val contacts = app.database.contactDao().getAllContacts()
-                                    val smsBody = SmsAndCallHelper.buildEmergencySmsBody(
-                                        userName = app.sessionManager.getFullName() ?: "Traveler",
-                                        triggerType = "SILENT_ALERT",
-                                        latitude = currentLiveFix?.latitude,
-                                        longitude = currentLiveFix?.longitude
-                                    )
-                                    simSent = SmsAndCallHelper.sendOfflineEmergencySms(
-                                        context = context,
-                                        phoneNumbers = contacts.map { it.phone },
-                                        message = smsBody
-                                    )
-                                }
-                                if (simSent > 0) {
+                            var simSent = 0
+                            if (privacyPrefs.isOfflineSmsFallbackEnabled()) {
+                                val contacts = app.database.contactDao().getAllContacts()
+                                val smsBody = SmsAndCallHelper.buildEmergencySmsBody(
+                                    userName = app.sessionManager.getFullName() ?: "Traveler",
+                                    triggerType = "SILENT_ALERT",
+                                    latitude = currentLiveFix?.latitude,
+                                    longitude = currentLiveFix?.longitude,
+                                    trackingUrl = app.emergencyRepository.lastLiveTrackingUrl
+                                )
+                                simSent = SmsAndCallHelper.sendOfflineEmergencySms(
+                                    context = context,
+                                    phoneNumbers = contacts.map { it.phone },
+                                    message = smsBody
+                                )
+                            }
+                            val msg = when {
+                                ev.syncStatus == "SYNCED" && simSent > 0 ->
+                                    "Silent alert recorded & sent via SIM SMS to $simSent guardian(s)."
+                                ev.syncStatus == "SYNCED" ->
+                                    "Silent safety alert recorded on server."
+                                simSent > 0 ->
                                     "OFFLINE — Sent silent SIM SMS to $simSent guardian(s) and queued for sync."
-                                } else {
+                                else ->
                                     "OFFLINE — Silent alert queued locally (NOT yet delivered). Will sync when connected."
-                                }
                             }
                             snackbarHostState.showSnackbar(msg)
                         }.onFailure { err ->

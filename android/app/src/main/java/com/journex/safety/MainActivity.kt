@@ -17,9 +17,13 @@ import androidx.compose.ui.Modifier
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.journex.safety.data.security.PrivacyPreferences
 import com.journex.safety.navigation.NavRoutes
 import com.journex.safety.service.JourneyTrackingService
 import com.journex.safety.utils.PermissionUtils
+import com.journex.safety.utils.ShakeDetector
+import com.journex.safety.utils.SmsAndCallHelper
+import kotlinx.coroutines.launch
 import com.journex.safety.ui.screens.auth.AuthViewModel
 import com.journex.safety.ui.screens.auth.ForgotPasswordScreen
 import com.journex.safety.ui.screens.auth.LoginSelectionScreen
@@ -100,6 +104,51 @@ class MainActivity : ComponentActivity() {
                     val navController = rememberNavController()
                     val dashboardState by dashboardViewModel.uiState.collectAsState()
                     val sessionState by app.sessionManager.sessionState.collectAsState()
+                    val scope = androidx.compose.runtime.rememberCoroutineScope()
+
+                    androidx.compose.runtime.DisposableEffect(sessionState.isLoggedIn, sessionState.role) {
+                        val privacyPrefs = PrivacyPreferences(this@MainActivity)
+                        val detector = if (sessionState.isLoggedIn && sessionState.role == "USER") {
+                            ShakeDetector(this@MainActivity) {
+                                if (privacyPrefs.isShakeToSosEnabled() && !JourneyTrackingService.isServiceRunning.value) {
+                                    scope.launch {
+                                        app.emergencyRepository.triggerEmergencySos(
+                                            journeyId = dashboardState.activeJourneyId,
+                                            triggerType = "SILENT_ALERT"
+                                        )
+                                        if (privacyPrefs.isOfflineSmsFallbackEnabled()) {
+                                            val contacts = app.database.contactDao().getAllContacts()
+                                            val smsBody = SmsAndCallHelper.buildEmergencySmsBody(
+                                                userName = app.sessionManager.getFullName() ?: "Traveler",
+                                                triggerType = "SHAKE_SOS",
+                                                latitude = null,
+                                                longitude = null,
+                                                trackingUrl = app.emergencyRepository.lastLiveTrackingUrl
+                                            )
+                                            SmsAndCallHelper.sendOfflineEmergencySms(
+                                                this@MainActivity,
+                                                contacts.map { it.phone },
+                                                smsBody
+                                            )
+                                            val primary = contacts.firstOrNull { it.isPrimary } ?: contacts.firstOrNull()
+                                            if (primary != null) {
+                                                SmsAndCallHelper.placeEmergencyCall(this@MainActivity, primary.phone)
+                                            }
+                                        } else {
+                                            val contacts = app.database.contactDao().getAllContacts()
+                                            val primary = contacts.firstOrNull { it.isPrimary } ?: contacts.firstOrNull()
+                                            if (primary != null) {
+                                                SmsAndCallHelper.placeEmergencyCall(this@MainActivity, primary.phone)
+                                            }
+                                        }
+                                    }
+                                }
+                            }.also { it.start() }
+                        } else null
+                        onDispose {
+                            detector?.stop()
+                        }
+                    }
 
                     val startDestination = remember(sessionState.isLoggedIn, sessionState.role) {
                         when {

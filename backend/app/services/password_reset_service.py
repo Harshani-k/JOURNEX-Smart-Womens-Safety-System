@@ -11,6 +11,7 @@ from app.extensions import db
 from app.models.password_reset_otp import PasswordResetOTP
 from app.models.user import User
 from app.services.alert_provider import get_otp_sms_provider
+from app.services.email_provider import get_gmail_otp_provider
 from app.utils.exceptions import (
     BadRequestException,
     ForbiddenException,
@@ -62,11 +63,12 @@ class PasswordResetService:
 
     @staticmethod
     def request_otp(phone_number: str, role: Optional[str] = None) -> dict:
-        provider = get_otp_sms_provider()
-        if provider is None:
-            logger.warning("Password reset OTP aborted: MSG91 SMS gateway is not configured.")
+        gmail_provider = get_gmail_otp_provider()
+        sms_provider = get_otp_sms_provider()
+        if gmail_provider is None and sms_provider is None:
+            logger.warning("Password reset OTP aborted: neither Gmail SMTP nor MSG91 SMS gateway is configured.")
             raise ServiceUnavailableException(
-                "SMS delivery is not configured on the server. Please configure MSG91 credentials and DLT template ID."
+                "OTP delivery is not configured on the server. Configure Gmail SMTP (GMAIL_SENDER_EMAIL, GMAIL_APP_PASSWORD) or MSG91 credentials."
             )
 
         # Anti-enumeration: never disclose whether a phone number is registered,
@@ -104,23 +106,36 @@ class PasswordResetService:
 
         otp_code = f"{secrets.randbelow(1_000_000):06d}"
 
-        dispatch_result = provider.send_sms(
-            phone_number=user.phone_number,
-            message="JOURNEX password reset verification code. Valid for 5 minutes.",
-            template_variables={
-                "otp": otp_code,
-                "var1": otp_code,
-                "var": otp_code,
-            },
-        )
-
-        if not dispatch_result.get("success") or dispatch_result.get("is_mock"):
-            err_detail = dispatch_result.get("error") or "SMS provider rejected the request."
-            masked_phone = f"{user.phone_number[:3]}***{user.phone_number[-4:]}"
-            logger.error("Password reset OTP SMS delivery failed for %s: %s", masked_phone, err_detail)
-            raise ServiceUnavailableException(
-                "Unable to deliver OTP via SMS at this moment. Please try again later."
+        if gmail_provider is not None and user.email:
+            dispatch_result = gmail_provider.send_otp_email(
+                recipient_email=user.email,
+                otp_code=otp_code,
+                full_name=user.full_name or "Traveler",
             )
+            if not dispatch_result.get("success"):
+                logger.error("Password reset OTP Gmail delivery failed for user_id=%d: %s", user.id, dispatch_result.get("error"))
+                raise ServiceUnavailableException(
+                    "Unable to deliver OTP via Gmail at this moment. Please try again later."
+                )
+        elif sms_provider is not None:
+            dispatch_result = sms_provider.send_sms(
+                phone_number=user.phone_number,
+                message="JOURNEX password reset verification code. Valid for 5 minutes.",
+                template_variables={
+                    "otp": otp_code,
+                    "var1": otp_code,
+                    "var": otp_code,
+                },
+            )
+            if not dispatch_result.get("success") or dispatch_result.get("is_mock"):
+                err_detail = dispatch_result.get("error") or "SMS provider rejected the request."
+                masked_phone = f"{user.phone_number[:3]}***{user.phone_number[-4:]}"
+                logger.error("Password reset OTP SMS delivery failed for %s: %s", masked_phone, err_detail)
+                raise ServiceUnavailableException(
+                    "Unable to deliver OTP via SMS at this moment. Please try again later."
+                )
+        else:
+            raise ServiceUnavailableException("No OTP delivery channel available for this user.")
 
         # Invalidate any earlier un-used OTP requests for this user before persisting the new OTP
         (

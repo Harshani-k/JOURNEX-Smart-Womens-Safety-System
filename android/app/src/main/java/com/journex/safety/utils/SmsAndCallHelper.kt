@@ -30,7 +30,8 @@ object SmsAndCallHelper {
         userName: String,
         triggerType: String,
         latitude: Double?,
-        longitude: Double?
+        longitude: Double?,
+        trackingUrl: String? = null
     ): String {
         val safeName = userName.ifBlank { "Traveler" }
         val locPart = if (latitude != null && longitude != null) {
@@ -38,7 +39,8 @@ object SmsAndCallHelper {
         } else {
             "Location unavailable"
         }
-        return "JOURNEX SOS ($triggerType): $safeName needs help! Loc: $locPart"
+        val trackPart = if (!trackingUrl.isNullOrBlank()) " Live Track: $trackingUrl" else ""
+        return "JOURNEX SOS ($triggerType): $safeName needs help! Loc: $locPart$trackPart"
     }
 
     /**

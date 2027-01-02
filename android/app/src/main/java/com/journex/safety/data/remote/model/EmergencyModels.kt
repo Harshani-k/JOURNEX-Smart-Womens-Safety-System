@@ -38,6 +38,7 @@ data class EmergencyEventDto(
     @SerializedName("max_escalation_level") val maxEscalationLevel: Int = 3,
     @SerializedName("client_action_id") val clientActionId: String? = null,
     @SerializedName("dispatches") val dispatches: List<EmergencyAlertDispatchDto> = emptyList(),
+    @SerializedName("live_tracking_url") val liveTrackingUrl: String? = null,
     @SerializedName("created_at") val createdAt: String? = null
 )
 

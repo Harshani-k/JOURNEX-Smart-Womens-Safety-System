@@ -125,6 +125,7 @@ class JourneySetupViewModel(
     val uiState: StateFlow<JourneySetupUiState> = _uiState.asStateFlow()
 
     private var searchJob: Job? = null
+    private var searchDebounceJob: Job? = null
     private var reverseGeocodeJob: Job? = null
     private var routePreviewJob: Job? = null
     private var lastSearchSubmittedAtMs: Long = 0L
@@ -574,6 +575,7 @@ class JourneySetupViewModel(
     }
 
     fun closeDestinationPicker() {
+        searchDebounceJob?.cancel()
         searchJob?.cancel()
         _uiState.update {
             it.copy(
@@ -584,10 +586,10 @@ class JourneySetupViewModel(
     }
 
     /**
-     * Updates query text ONLY. Does NOT trigger network calls on every keystroke,
-     * respecting Nominatim's usage policy and rate limits.
+     * Updates query text and triggers a debounced search (650ms) when >= 3 characters are entered.
      */
     fun onSearchQueryChanged(query: String) {
+        searchDebounceJob?.cancel()
         _uiState.update { state ->
             state.copy(
                 searchQuery = query,
@@ -596,13 +598,20 @@ class JourneySetupViewModel(
                 hasSearched = if (query.isBlank()) false else state.hasSearched
             )
         }
+        if (query.trim().length >= 3) {
+            searchDebounceJob = viewModelScope.launch {
+                kotlinx.coroutines.delay(TYPING_DEBOUNCE_MS)
+                submitSearch()
+            }
+        }
     }
 
     /**
-     * Explicit submit-based search against OpenStreetMap Nominatim.
+     * Search against OpenStreetMap Nominatim (invoked by debounced typing or explicit Search tap).
      * Applies a short double-submit cooldown alongside the repository's 1.1s rate limiter.
      */
     fun submitSearch(force: Boolean = false) {
+        searchDebounceJob?.cancel()
         val trimmed = _uiState.value.searchQuery.trim()
         if (trimmed.length < 2) {
             _uiState.update {
@@ -676,6 +685,7 @@ class JourneySetupViewModel(
     }
 
     fun clearSearchQuery() {
+        searchDebounceJob?.cancel()
         searchJob?.cancel()
         _uiState.update {
             it.copy(
@@ -998,6 +1008,7 @@ class JourneySetupViewModel(
     companion object {
         const val MAP_SETTLE_DELAY_MS = 900L
         const val SUBMIT_DEBOUNCE_MS = 500L
+        const val TYPING_DEBOUNCE_MS = 650L
         // Minimum origin shift (50m) before triggering an automatic route & ETA refresh.
         const val ORIGIN_REFRESH_THRESHOLD_KM = 0.05
         // Authoritative safety corridor deviation threshold (NOT route distance).
