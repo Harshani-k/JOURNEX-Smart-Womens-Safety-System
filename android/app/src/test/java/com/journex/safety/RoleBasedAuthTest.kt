@@ -56,10 +56,10 @@ class RoleBasedAuthTest {
     }
 
     @Test
-    fun testRemovedDemoAndFakeCallRoutesAreAbsent() {
+    fun testDemoRouteAbsentAndFakeCallRoutePresent() {
         val routeObjects = NavRoutes::class.java.declaredClasses.map { it.simpleName }
-        assertFalse("Simulation route must be removed", routeObjects.contains("Simulation"))
-        assertFalse("FakeCall route must be removed", routeObjects.contains("FakeCall"))
+        assertFalse("Simulation route must remain absent (integrated in ActiveJourney)", routeObjects.contains("Simulation"))
+        assertTrue("FakeCall route should be present", routeObjects.contains("FakeCall"))
     }
 
     @Test

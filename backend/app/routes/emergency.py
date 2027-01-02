@@ -11,6 +11,8 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 from app.utils.decorators import role_required
 from app.services.emergency_service import EmergencyService
 from app.services.alert_provider import get_alert_provider
+from app.ml.feedback_store import record_emergency_feedback, VALID_OUTCOMES
+from app.models.emergency_event import EmergencyEvent
 from app.utils.validators import (
     validate_emergency_event_create_payload,
     validate_emergency_event_cancel_payload,
@@ -180,6 +182,29 @@ def msg91_delivery_webhook():
     return api_response(
         data=result,
         message="Webhook processed successfully.",
+        status_code=200,
+        success=True
+    )
+
+
+@emergency_bp.route("/<int:event_id>/feedback", methods=["POST"])
+@role_required("USER")
+def submit_emergency_feedback(event_id: int):
+    """Record user outcome feedback (CONFIRMED_EMERGENCY / FALSE_ALARM) for ML calibration."""
+    user_id = int(get_jwt_identity())
+    event = EmergencyEvent.query.filter_by(id=event_id, user_id=user_id).first()
+    if not event:
+        raise BadRequestException("Emergency event not found for user.")
+
+    payload = request.get_json(silent=True) or {}
+    outcome = (payload.get("outcome") or "").strip().upper()
+    if outcome not in VALID_OUTCOMES:
+        raise BadRequestException(f"Invalid outcome. Must be one of {VALID_OUTCOMES}.")
+
+    record = record_emergency_feedback(event, outcome=outcome, notes=payload.get("notes"))
+    return api_response(
+        data=record,
+        message="Emergency feedback recorded for ML model calibration.",
         status_code=200,
         success=True
     )

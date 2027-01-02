@@ -20,12 +20,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,6 +37,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +58,10 @@ import com.journex.safety.ui.theme.LavenderPrimary
 import com.journex.safety.ui.theme.LavenderSurface
 import com.journex.safety.ui.theme.PurpleDark
 import com.journex.safety.ui.theme.PurplePrimary
+import androidx.compose.ui.platform.LocalContext
+import com.journex.safety.JournexApp
+import com.journex.safety.utils.PdfReportHelper
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -62,17 +71,44 @@ fun IncidentJournalScreen(
     viewModel: JournalViewModel,
     onNavigateBack: () -> Unit
 ) {
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val incidents by viewModel.incidentLogs.collectAsState()
     var showAddDialog by remember { mutableStateOf(false) }
 
     val dateFormat = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()) }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             AppTopBar(
                 title = "Safety Incident Journal",
                 canNavigateBack = true,
-                onNavigateBack = onNavigateBack
+                onNavigateBack = onNavigateBack,
+                actions = {
+                    IconButton(onClick = {
+                        val app = context.applicationContext as JournexApp
+                        val res = PdfReportHelper.exportIncidentJournalPdf(
+                            context = context,
+                            travelerName = app.sessionManager.getFullName() ?: "Traveler",
+                            incidents = incidents
+                        )
+                        scope.launch {
+                            res.onSuccess { file ->
+                                snackbarHostState.showSnackbar("PDF exported: ${file.name}")
+                            }.onFailure { err ->
+                                snackbarHostState.showSnackbar(err.localizedMessage ?: "PDF export failed.")
+                            }
+                        }
+                    }) {
+                        Icon(
+                            imageVector = Icons.Default.PictureAsPdf,
+                            contentDescription = "Export PDF Evidence Report",
+                            tint = PurplePrimary
+                        )
+                    }
+                }
             )
         },
         floatingActionButton = {

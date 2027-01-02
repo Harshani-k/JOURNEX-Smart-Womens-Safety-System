@@ -68,8 +68,10 @@ import com.journex.safety.data.repository.OsmGeocodingRepository
 import com.journex.safety.data.security.PrivacyPreferences
 import com.journex.safety.domain.EtaCalculationResult
 import com.journex.safety.domain.EtaCalculator
+import com.journex.safety.location.DemoScenario
 import com.journex.safety.location.GpsLocationFix
 import com.journex.safety.location.RealLocationManager
+import com.journex.safety.location.SimulationManager
 import com.journex.safety.notification.CheckInNotificationManager
 import com.journex.safety.service.JourneyTrackingService
 import com.journex.safety.ui.components.AppCard
@@ -93,6 +95,7 @@ import com.journex.safety.ui.theme.WarningAmber
 import com.journex.safety.ui.theme.WarningAmberContainer
 import com.journex.safety.utils.DeviceCompatibilityHelper
 import com.journex.safety.utils.PermissionUtils
+import com.journex.safety.utils.SmsAndCallHelper
 import android.Manifest
 import android.os.Build
 import kotlinx.coroutines.delay
@@ -118,7 +121,8 @@ fun ActiveJourneyScreen(
     onNavigateBackToDashboard: () -> Unit,
     onCompleteJourney: suspend (journeyId: Long, incognito: Boolean) -> Result<Unit>,
     onCancelJourney: suspend (journeyId: Long, reason: String) -> Result<Unit>,
-    onJourneyFinished: () -> Unit
+    onJourneyFinished: () -> Unit,
+    onNavigateToFakeCall: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as JournexApp
@@ -1147,7 +1151,16 @@ fun ActiveJourneyScreen(
                                 onClick = {
                                     scope.launch {
                                         val escRes = app.emergencyRepository.escalateEmergency(emergency.id, emergency.serverEventId)
-                                        escRes.onFailure { err ->
+                                        escRes.onSuccess { newLevel ->
+                                            if (newLevel >= emergency.maxEscalationLevel &&
+                                                privacyPrefs.isAutoCallTier3Enabled()
+                                            ) {
+                                                val primaryPhone = dispatches.firstOrNull()?.contactPhone
+                                                if (!primaryPhone.isNullOrBlank()) {
+                                                    SmsAndCallHelper.placeEmergencyCall(context, primaryPhone)
+                                                }
+                                            }
+                                        }.onFailure { err ->
                                             snackbarHostState.showSnackbar(err.localizedMessage ?: "Escalation failed.")
                                         }
                                     }
@@ -1186,7 +1199,26 @@ fun ActiveJourneyScreen(
                             val msg = if (ev.syncStatus == "SYNCED") {
                                 "Emergency event recorded on server. Check delivery status per contact."
                             } else {
-                                "OFFLINE — SOS NOT YET DELIVERED. Queued locally and will retry when connected."
+                                var simSent = 0
+                                if (privacyPrefs.isOfflineSmsFallbackEnabled()) {
+                                    val contacts = app.database.contactDao().getAllContacts()
+                                    val smsBody = SmsAndCallHelper.buildEmergencySmsBody(
+                                        userName = app.sessionManager.getFullName() ?: "Traveler",
+                                        triggerType = "MANUAL_SOS",
+                                        latitude = currentLiveFix?.latitude,
+                                        longitude = currentLiveFix?.longitude
+                                    )
+                                    simSent = SmsAndCallHelper.sendOfflineEmergencySms(
+                                        context = context,
+                                        phoneNumbers = contacts.map { it.phone },
+                                        message = smsBody
+                                    )
+                                }
+                                if (simSent > 0) {
+                                    "OFFLINE — Sent SIM SMS to $simSent guardian(s) and queued SOS for server sync."
+                                } else {
+                                    "OFFLINE — SOS NOT YET DELIVERED. Queued locally and will retry when connected."
+                                }
                             }
                             snackbarHostState.showSnackbar(msg)
                         }.onFailure { err ->
@@ -1213,7 +1245,26 @@ fun ActiveJourneyScreen(
                             val msg = if (ev.syncStatus == "SYNCED") {
                                 "Silent safety alert recorded on server."
                             } else {
-                                "OFFLINE — Silent alert queued locally (NOT yet delivered). Will sync when connected."
+                                var simSent = 0
+                                if (privacyPrefs.isOfflineSmsFallbackEnabled()) {
+                                    val contacts = app.database.contactDao().getAllContacts()
+                                    val smsBody = SmsAndCallHelper.buildEmergencySmsBody(
+                                        userName = app.sessionManager.getFullName() ?: "Traveler",
+                                        triggerType = "SILENT_ALERT",
+                                        latitude = currentLiveFix?.latitude,
+                                        longitude = currentLiveFix?.longitude
+                                    )
+                                    simSent = SmsAndCallHelper.sendOfflineEmergencySms(
+                                        context = context,
+                                        phoneNumbers = contacts.map { it.phone },
+                                        message = smsBody
+                                    )
+                                }
+                                if (simSent > 0) {
+                                    "OFFLINE — Sent silent SIM SMS to $simSent guardian(s) and queued for sync."
+                                } else {
+                                    "OFFLINE — Silent alert queued locally (NOT yet delivered). Will sync when connected."
+                                }
                             }
                             snackbarHostState.showSnackbar(msg)
                         }.onFailure { err ->
@@ -1222,6 +1273,68 @@ fun ActiveJourneyScreen(
                     }
                 }
             )
+
+            // 7b. Quick Safe Exit / Fake Call
+            SecondaryButton(
+                text = "Safe Exit / Fake Call",
+                icon = Icons.Default.Phone,
+                onClick = onNavigateToFakeCall
+            )
+
+            // 7c. Demo Simulation Mode (Viva / Evaluator Playback)
+            val isDemoEnabled by SimulationManager.isDemoModeEnabled.collectAsState()
+            val demoStatus by SimulationManager.statusMessage.collectAsState()
+            val activeScenario by SimulationManager.activeScenario.collectAsState()
+            AppCard(internalPadding = 14.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Demo Simulation Mode (Viva)",
+                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = demoStatus,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = isDemoEnabled,
+                        onCheckedChange = { SimulationManager.setDemoModeEnabled(it) }
+                    )
+                }
+
+                if (isDemoEnabled) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SecondaryButton(
+                            text = if (activeScenario == DemoScenario.NORMAL_COMMUTE) "Playing..." else "Normal",
+                            modifier = Modifier.weight(1f),
+                            onClick = { SimulationManager.startScenario(DemoScenario.NORMAL_COMMUTE) }
+                        )
+                        SecondaryButton(
+                            text = if (activeScenario == DemoScenario.ROUTE_DEVIATION) "Playing..." else "Deviate",
+                            modifier = Modifier.weight(1f),
+                            contentColor = WarningAmber,
+                            onClick = { SimulationManager.startScenario(DemoScenario.ROUTE_DEVIATION) }
+                        )
+                        SecondaryButton(
+                            text = if (activeScenario == DemoScenario.UNEXPECTED_STOP) "Playing..." else "Stop",
+                            modifier = Modifier.weight(1f),
+                            contentColor = EmergencyRed,
+                            onClick = { SimulationManager.startScenario(DemoScenario.UNEXPECTED_STOP) }
+                        )
+                    }
+                }
+            }
 
             // 8. Arrived Safely End Journey Button
             PrimaryButton(
@@ -1264,6 +1377,8 @@ fun ActiveJourneyScreen(
     if (showCancelEmergencyDialog && activeEmergency != null) {
         val emId = activeEmergency!!.id
         val srvId = activeEmergency!!.serverEventId
+        val configuredDuressPin = remember { privacyPrefs.getDuressPin() }
+        var enteredPin by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showCancelEmergencyDialog = false },
             icon = {
@@ -1275,7 +1390,23 @@ fun ActiveJourneyScreen(
                 )
             },
             title = { Text("Confirm You Are Safe", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
-            text = { Text("This will cancel the active emergency alert and send safe confirmation notices to contacted guardians.", style = MaterialTheme.typography.bodySmall) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "This will cancel the active emergency alert and send safe confirmation notices to contacted guardians.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (configuredDuressPin.isNotBlank()) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = enteredPin,
+                            onValueChange = { enteredPin = it.filter { ch -> ch.isDigit() }.take(4) },
+                            label = { Text("Safety PIN (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
             confirmButton = {
                 PrimaryButton(
                     text = "Confirm Safe",
@@ -1284,11 +1415,17 @@ fun ActiveJourneyScreen(
                     onClick = {
                         showCancelEmergencyDialog = false
                         scope.launch {
-                            app.emergencyRepository.cancelEmergency(
-                                eventId = emId,
-                                serverEventId = srvId,
-                                cancellationReason = "Traveler confirmed safe via app"
-                            )
+                            if (configuredDuressPin.isNotBlank() && enteredPin == configuredDuressPin) {
+                                // Duress PIN decoy: show cancelled message on screen while silently escalating
+                                app.emergencyRepository.escalateEmergency(emId, srvId)
+                                snackbarHostState.showSnackbar("Emergency alert cancelled.")
+                            } else {
+                                app.emergencyRepository.cancelEmergency(
+                                    eventId = emId,
+                                    serverEventId = srvId,
+                                    cancellationReason = "Traveler confirmed safe via app"
+                                )
+                            }
                         }
                     }
                 )

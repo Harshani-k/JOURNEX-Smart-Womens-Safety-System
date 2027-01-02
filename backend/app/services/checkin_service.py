@@ -4,6 +4,7 @@ from typing import Optional, Dict, Any, List
 from app.extensions import db
 from app.models.journey import Journey
 from app.models.checkin import CheckIn
+from app.models.risk_analysis import RiskAnalysis
 from app.services.checkin_scheduler import CheckinScheduler
 from app.utils.exceptions import NotFoundException, BadRequestException, ConflictException
 
@@ -51,9 +52,13 @@ class CheckinService:
                 CheckIn.scheduled_at.desc()
             ).first()
             last_time = last_checkin.scheduled_at if last_checkin else None
+            latest_risk = RiskAnalysis.query.filter_by(journey_id=journey_id).order_by(
+                RiskAnalysis.analyzed_at.desc()
+            ).first()
             scheduled_at, deadline_at = CheckinScheduler.calculate_next_schedule(
                 journey=journey,
-                last_checkin_time=last_time
+                last_checkin_time=last_time,
+                risk_level=latest_risk.risk_level if latest_risk else None
             )
 
         checkin = CheckIn(

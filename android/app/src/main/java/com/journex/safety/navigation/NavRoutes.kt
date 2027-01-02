@@ -24,4 +24,5 @@ sealed class NavRoutes(val route: String) {
     object Profile : NavRoutes("profile")
     object Privacy : NavRoutes("privacy")
     object History : NavRoutes("history")
+    object FakeCall : NavRoutes("fake_call")
 }

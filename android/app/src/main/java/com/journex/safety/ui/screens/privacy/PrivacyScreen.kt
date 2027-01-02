@@ -1,6 +1,11 @@
 package com.journex.safety.ui.screens.privacy
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +44,7 @@ import com.journex.safety.ui.components.AppTopBar
 import com.journex.safety.ui.components.SecondaryButton
 import com.journex.safety.ui.theme.EmergencyRed
 import com.journex.safety.ui.theme.PurplePrimary
+import com.journex.safety.utils.SmsAndCallHelper
 import kotlinx.coroutines.launch
 
 @Composable
@@ -50,9 +56,33 @@ fun PrivacyScreen(
     val privacyPrefs = remember { PrivacyPreferences(context) }
     var shareLocationOnDemandOnly by remember { mutableStateOf(privacyPrefs.isEmergencyOnlyGpsBroadcast()) }
     var incognitoJourneyMode by remember { mutableStateOf(privacyPrefs.isIncognitoJourneyMode()) }
+    var offlineSmsFallback by remember { mutableStateOf(privacyPrefs.isOfflineSmsFallbackEnabled()) }
+    var autoCallTier3 by remember { mutableStateOf(privacyPrefs.isAutoCallTier3Enabled()) }
+    var shakeToSos by remember { mutableStateOf(privacyPrefs.isShakeToSosEnabled()) }
+    var duressPinInput by remember { mutableStateOf(privacyPrefs.getDuressPin()) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    val smsPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        offlineSmsFallback = granted
+        privacyPrefs.setOfflineSmsFallbackEnabled(granted)
+        if (!granted) {
+            scope.launch { snackbarHostState.showSnackbar("SMS permission denied — offline SIM SMS fallback disabled.") }
+        }
+    }
+
+    val callPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        autoCallTier3 = granted
+        privacyPrefs.setAutoCallTier3Enabled(granted)
+        if (!granted) {
+            scope.launch { snackbarHostState.showSnackbar("Call permission denied — auto-dialing disabled.") }
+        }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -69,7 +99,8 @@ fun PrivacyScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .padding(horizontal = AppDimens.ScreenPaddingHorizontal),
+                .padding(horizontal = AppDimens.ScreenPaddingHorizontal)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Spacer(modifier = Modifier.height(2.dp))
@@ -149,7 +180,135 @@ fun PrivacyScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            // Switch 3: Offline SIM SMS Fallback
+            AppCard(internalPadding = 14.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Offline SIM SMS Fallback",
+                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Send emergency SMS directly via your SIM card when mobile data is unavailable (₹0 API cost).",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = offlineSmsFallback,
+                        onCheckedChange = { enabled ->
+                            if (enabled && !SmsAndCallHelper.hasSmsPermission(context)) {
+                                smsPermLauncher.launch(Manifest.permission.SEND_SMS)
+                            } else {
+                                offlineSmsFallback = enabled
+                                privacyPrefs.setOfflineSmsFallbackEnabled(enabled)
+                            }
+                        },
+                        colors = SwitchDefaults.colors(checkedThumbColor = PurplePrimary)
+                    )
+                }
+            }
+
+            // Switch 4: Auto-Dial Primary Guardian on Tier-3 SOS
+            AppCard(internalPadding = 14.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Auto-Dial on Tier-3 SOS",
+                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Automatically place a cellular call to your primary guardian when SOS reaches Level 3.",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = autoCallTier3,
+                        onCheckedChange = { enabled ->
+                            if (enabled && !SmsAndCallHelper.hasCallPermission(context)) {
+                                callPermLauncher.launch(Manifest.permission.CALL_PHONE)
+                            } else {
+                                autoCallTier3 = enabled
+                                privacyPrefs.setAutoCallTier3Enabled(enabled)
+                            }
+                        },
+                        colors = SwitchDefaults.colors(checkedThumbColor = PurplePrimary)
+                    )
+                }
+            }
+
+            // Switch 5: Shake-to-SOS
+            AppCard(internalPadding = 14.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Shake-to-SOS (Pocket Trigger)",
+                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Shake phone vigorously 3 times during a journey to trigger silent SOS.",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = shakeToSos,
+                        onCheckedChange = {
+                            shakeToSos = it
+                            privacyPrefs.setShakeToSosEnabled(it)
+                        },
+                        colors = SwitchDefaults.colors(checkedThumbColor = PurplePrimary)
+                    )
+                }
+            }
+
+            // Card 6: Duress PIN (Decoy Cancel)
+            AppCard(internalPadding = 14.dp) {
+                Text(
+                    text = "Duress PIN (Decoy SOS Cancel)",
+                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Optional 4-digit PIN. Entering this PIN during SOS cancel looks like a cancellation on screen while silently escalating to guardians.",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                androidx.compose.material3.OutlinedTextField(
+                    value = duressPinInput,
+                    onValueChange = { raw ->
+                        val digits = raw.filter { it.isDigit() }.take(4)
+                        duressPinInput = digits
+                        privacyPrefs.setDuressPin(digits)
+                    },
+                    label = { Text("4-digit Duress PIN (leave blank to disable)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Data Wipe Action
             SecondaryButton(

@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -19,9 +20,13 @@ import com.journex.safety.data.repository.LocationSyncRepository
 import com.journex.safety.data.repository.SafetyEventRepository
 import com.journex.safety.data.security.PrivacyPreferences
 import com.journex.safety.data.security.SessionManager
+import com.journex.safety.location.GpsLocationFix
 import com.journex.safety.location.RealLocationManager
+import com.journex.safety.location.SimulationManager
 import com.journex.safety.notification.CheckInNotificationManager
 import com.journex.safety.utils.PermissionUtils
+import com.journex.safety.utils.ShakeDetector
+import com.journex.safety.utils.SmsAndCallHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,6 +51,8 @@ class JourneyTrackingService : Service() {
     private var currentJourneyId: Long = -1L
     private var currentDestination: String = "Destination"
     private val notifiedSafetyEventIds = mutableSetOf<Long>()
+    private var shakeDetector: ShakeDetector? = null
+    private var lowBatteryAlertSent = false
 
     companion object {
         const val CHANNEL_ID = "journex_journey_tracking_channel"
@@ -134,67 +141,127 @@ class JourneyTrackingService : Service() {
         }
 
         _isServiceRunning.value = true
+        lowBatteryAlertSent = false
+
+        if (privacyPreferences.isShakeToSosEnabled()) {
+            shakeDetector?.stop()
+            shakeDetector = ShakeDetector(this) {
+                serviceScope.launch {
+                    val contacts = JournexDatabase.getDatabase(this@JourneyTrackingService).contactDao().getAllContacts()
+                    val smsBody = SmsAndCallHelper.buildEmergencySmsBody(
+                        userName = sessionManager.getFullName() ?: "Traveler",
+                        triggerType = "SHAKE_SOS",
+                        latitude = null,
+                        longitude = null
+                    )
+                    if (privacyPreferences.isOfflineSmsFallbackEnabled()) {
+                        SmsAndCallHelper.sendOfflineEmergencySms(
+                            this@JourneyTrackingService,
+                            contacts.map { it.phone },
+                            smsBody
+                        )
+                    }
+                    val note = buildNotification("Shake SOS triggered! Notifying guardians.")
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    nm.notify(NOTIFICATION_ID, note)
+                }
+            }.also { it.start() }
+        }
+
+        serviceScope.launch {
+            SimulationManager.simulatedFixes.collect { simFix ->
+                if (SimulationManager.isDemoModeEnabled.value && simFix.isValid()) {
+                    handleLocationFix(simFix, isSimulated = true)
+                }
+            }
+        }
 
         locationManager.startUpdates { fix ->
-            if (!fix.isValid()) return@startUpdates
-            _lastFixTime.value = fix.timestamp
-            serviceScope.launch {
-                val db = JournexDatabase.getDatabase(this@JourneyTrackingService)
-                val entity = JourneyLocationEntity(
-                    journeyId = currentJourneyId,
-                    latitude = fix.latitude,
-                    longitude = fix.longitude,
-                    accuracy = fix.accuracy,
-                    altitude = fix.altitude,
-                    speed = fix.speed,
-                    bearing = fix.bearing,
-                    recordedAt = fix.timestamp,
-                    syncStatus = "PENDING"
-                )
-                db.journeyLocationDao().insertLocation(entity)
-
-                // Respect privacy toggle: if Emergency-Only GPS Broadcast is ON, upload only during active emergency
-                val hasActiveEmergency = db.emergencyEventDao().getActiveEmergency() != null
-                val shouldUpload = !privacyPreferences.isEmergencyOnlyGpsBroadcast() || hasActiveEmergency
-                val bearer = sessionManager.getBearerToken()
-
-                if (shouldUpload && bearer != null && currentJourneyId > 0) {
-                    val syncRes = syncRepository.syncPendingLocations(currentJourneyId, bearer)
-                    if (syncRes.isSuccess) {
-                        val activeEvents = safetyEventRepository.fetchRemoteActiveEvents(currentJourneyId)
-                        for (ev in activeEvents) {
-                            val key = ev.serverEventId ?: ev.id
-                            if (notifiedSafetyEventIds.add(key)) {
-                                if (ev.eventType == "ROUTE_DEVIATION") {
-                                    CheckInNotificationManager.showRouteDeviationAlert(
-                                        context = this@JourneyTrackingService,
-                                        journeyId = currentJourneyId,
-                                        eventId = key,
-                                        deviationMeters = ev.deviationDistance ?: 300.0
-                                    )
-                                } else if (ev.eventType == "UNEXPECTED_STOP") {
-                                    CheckInNotificationManager.showUnexpectedStopAlert(
-                                        context = this@JourneyTrackingService,
-                                        journeyId = currentJourneyId,
-                                        eventId = key,
-                                        durationMins = ((ev.durationSeconds ?: 600) / 60).coerceAtLeast(1)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Update notification text
-                val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(fix.timestamp))
-                val updateNote = buildNotification("Live GPS Active: ±${fix.accuracy.toInt()}m at $timeStr")
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                nm.notify(NOTIFICATION_ID, updateNote)
+            if (!SimulationManager.isDemoModeEnabled.value && fix.isValid()) {
+                handleLocationFix(fix, isSimulated = false)
             }
         }
     }
 
+    private fun handleLocationFix(fix: GpsLocationFix, isSimulated: Boolean) {
+        _lastFixTime.value = fix.timestamp
+        serviceScope.launch {
+            val db = JournexDatabase.getDatabase(this@JourneyTrackingService)
+            val entity = JourneyLocationEntity(
+                journeyId = currentJourneyId,
+                latitude = fix.latitude,
+                longitude = fix.longitude,
+                accuracy = fix.accuracy,
+                altitude = fix.altitude,
+                speed = fix.speed,
+                bearing = fix.bearing,
+                recordedAt = fix.timestamp,
+                syncStatus = "PENDING"
+            )
+            db.journeyLocationDao().insertLocation(entity)
+
+            // Respect privacy toggle: if Emergency-Only GPS Broadcast is ON, upload only during active emergency
+            val hasActiveEmergency = db.emergencyEventDao().getActiveEmergency() != null
+            val shouldUpload = !privacyPreferences.isEmergencyOnlyGpsBroadcast() || hasActiveEmergency
+            val bearer = sessionManager.getBearerToken()
+
+            if (shouldUpload && bearer != null && currentJourneyId > 0) {
+                val syncRes = syncRepository.syncPendingLocations(currentJourneyId, bearer)
+                if (syncRes.isSuccess) {
+                    val activeEvents = safetyEventRepository.fetchRemoteActiveEvents(currentJourneyId)
+                    for (ev in activeEvents) {
+                        val key = ev.serverEventId ?: ev.id
+                        if (notifiedSafetyEventIds.add(key)) {
+                            if (ev.eventType == "ROUTE_DEVIATION") {
+                                CheckInNotificationManager.showRouteDeviationAlert(
+                                    context = this@JourneyTrackingService,
+                                    journeyId = currentJourneyId,
+                                    eventId = key,
+                                    deviationMeters = ev.deviationDistance ?: 300.0
+                                )
+                            } else if (ev.eventType == "UNEXPECTED_STOP") {
+                                CheckInNotificationManager.showUnexpectedStopAlert(
+                                    context = this@JourneyTrackingService,
+                                    journeyId = currentJourneyId,
+                                    eventId = key,
+                                    durationMins = ((ev.durationSeconds ?: 600) / 60).coerceAtLeast(1)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Battery-Low Dead-Man's Switch (warn once if <= 10% during active journey)
+            if (!lowBatteryAlertSent) {
+                val bm = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+                val pct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100
+                if (pct in 1..10) {
+                    lowBatteryAlertSent = true
+                    if (privacyPreferences.isOfflineSmsFallbackEnabled()) {
+                        val contacts = db.contactDao().getAllContacts()
+                        val msg = "JOURNEX LOW BATTERY ($pct%): ${sessionManager.getFullName() ?: "Traveler"} phone battery critical. Loc: https://maps.google.com/?q=${fix.latitude},${fix.longitude}"
+                        SmsAndCallHelper.sendOfflineEmergencySms(
+                            this@JourneyTrackingService,
+                            contacts.map { it.phone },
+                            msg
+                        )
+                    }
+                }
+            }
+
+            // Update notification text
+            val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(fix.timestamp))
+            val modeLabel = if (isSimulated) "Demo Sim GPS" else "Live GPS Active"
+            val updateNote = buildNotification("$modeLabel: ±${fix.accuracy.toInt()}m at $timeStr")
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIFICATION_ID, updateNote)
+        }
+    }
+
     private fun stopTracking() {
+        shakeDetector?.stop()
+        shakeDetector = null
         locationManager.stopUpdates()
         _isServiceRunning.value = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -256,6 +323,7 @@ class JourneyTrackingService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        shakeDetector?.stop()
         locationManager.stopUpdates()
         _isServiceRunning.value = false
         serviceScope.cancel()

@@ -138,6 +138,43 @@ class EmergencyService:
         return event
 
     @staticmethod
+    def auto_escalate_overdue_events(
+        escalation_interval_seconds: int = 180,
+        now_utc: datetime | None = None
+    ) -> int:
+        """
+        Automatically escalate ACTIVE emergencies that have remained unacknowledged
+        past (escalation_interval_seconds * current_escalation_level).
+        Returns the number of events escalated.
+        """
+        now = now_utc or datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+
+        active_events = EmergencyEvent.query.filter(
+            EmergencyEvent.status == "ACTIVE",
+            EmergencyEvent.current_escalation_level < EmergencyEvent.max_escalation_level
+        ).all()
+
+        escalated_count = 0
+        for ev in active_events:
+            trig = ev.trigger_timestamp
+            if not trig:
+                continue
+            if trig.tzinfo is None:
+                trig = trig.replace(tzinfo=timezone.utc)
+            elapsed_seconds = (now - trig).total_seconds()
+            required_seconds = escalation_interval_seconds * max(1, ev.current_escalation_level)
+            if elapsed_seconds >= required_seconds:
+                EmergencyService.escalate_emergency_event(
+                    event_id=ev.id,
+                    user_id=ev.user_id,
+                    target_level=ev.current_escalation_level + 1
+                )
+                escalated_count += 1
+        return escalated_count
+
+    @staticmethod
     def cancel_emergency_event(event_id: int, user_id: int, cancellation_reason: str | None = None) -> EmergencyEvent:
         """
         Cancel an active emergency event and broadcast cancellation update to notified contacts.

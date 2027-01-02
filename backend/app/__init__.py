@@ -16,6 +16,7 @@ from app.routes.journeys import journeys_bp
 from app.routes.checkins import checkins_bp
 from app.routes.emergency import emergency_bp
 from app.routes.parent import parent_bp
+from app.routes.tracking import tracking_bp
 
 def create_app(config_name=None):
     """
@@ -82,6 +83,10 @@ def create_app(config_name=None):
     # Register centralized error handlers
     register_error_handlers(app)
 
+    # Start lightweight in-process safety scheduler (skipped in TESTING)
+    from app.services.background_scheduler import start_background_safety_scheduler
+    start_background_safety_scheduler(app)
+
     # Register Blueprints with /api/v1 version prefix
     api_prefix = f"/api/{app.config.get('API_VERSION', 'v1')}"
     app.register_blueprint(health_bp, url_prefix=api_prefix)
@@ -92,6 +97,19 @@ def create_app(config_name=None):
     app.register_blueprint(checkins_bp, url_prefix=f"{api_prefix}/checkins")
     app.register_blueprint(emergency_bp, url_prefix=f"{api_prefix}/emergency-events")
     app.register_blueprint(parent_bp, url_prefix=f"{api_prefix}/parent")
+    app.register_blueprint(tracking_bp)
+
+    @app.route("/", methods=["GET"])
+    def index():
+        return api_response(
+            data={
+                "service": "JOURNEX Backend API",
+                "api_prefix": api_prefix,
+                "health": f"{api_prefix}/health",
+            },
+            message="JOURNEX Backend API is running.",
+            status_code=200,
+        )
 
     return app
 

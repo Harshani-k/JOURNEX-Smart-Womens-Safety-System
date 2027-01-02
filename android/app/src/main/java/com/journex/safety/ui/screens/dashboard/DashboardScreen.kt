@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,6 +66,7 @@ fun DashboardScreen(
     onNavigateToActiveJourney: () -> Unit,
     onNavigateToContacts: () -> Unit,
     onNavigateToSafePlaces: () -> Unit,
+    onNavigateToFakeCall: () -> Unit = {},
     onNavigateToJournal: () -> Unit,
     onNavigateToHistory: () -> Unit,
     onNavigateToProfile: () -> Unit,
@@ -261,6 +263,19 @@ fun DashboardScreen(
                     iconContainerColor = GuardianTealContainer,
                     badgeText = "${uiState.safePlacesNearbyCount} Havens",
                     onClick = onNavigateToSafePlaces
+                )
+            }
+
+            // Priority 4b: Safe Exit / Fake Call
+            item {
+                PriorityActionCard(
+                    title = "Safe Exit / Fake Call",
+                    subtitle = "Trigger a realistic incoming call to exit unsafe situations",
+                    icon = Icons.Default.PhoneInTalk,
+                    iconTint = PurplePrimary,
+                    iconContainerColor = LavenderSurface,
+                    badgeText = "Instant",
+                    onClick = onNavigateToFakeCall
                 )
             }
 

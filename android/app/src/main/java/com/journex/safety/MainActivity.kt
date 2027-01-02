@@ -44,6 +44,7 @@ import com.journex.safety.ui.screens.privacy.PrivacyScreen
 import com.journex.safety.ui.screens.profile.ProfileScreen
 import com.journex.safety.ui.screens.profile.ProfileViewModel
 import com.journex.safety.ui.screens.safeplaces.SafePlacesScreen
+import com.journex.safety.ui.screens.safecall.FakeCallScreen
 import com.journex.safety.ui.screens.welcome.WelcomeScreen
 import com.journex.safety.ui.theme.JournexTheme
 
@@ -275,6 +276,9 @@ class MainActivity : ComponentActivity() {
                                 onNavigateToSafePlaces = {
                                     navController.navigate(NavRoutes.SafePlaces.route)
                                 },
+                                onNavigateToFakeCall = {
+                                    navController.navigate(NavRoutes.FakeCall.route)
+                                },
                                 onNavigateToJournal = {
                                     navController.navigate(NavRoutes.IncidentJournal.route)
                                 },
@@ -359,6 +363,9 @@ class MainActivity : ComponentActivity() {
                                         navController.navigate(NavRoutes.Dashboard.route) {
                                             popUpTo(NavRoutes.Dashboard.route) { inclusive = true }
                                         }
+                                    },
+                                    onNavigateToFakeCall = {
+                                        navController.navigate(NavRoutes.FakeCall.route)
                                     }
                                 )
                             }
@@ -407,6 +414,13 @@ class MainActivity : ComponentActivity() {
                         composable(NavRoutes.History.route) {
                             HistoryScreen(
                                 viewModel = historyViewModel,
+                                onNavigateBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        // 11. Safe Exit / Fake Call Screen
+                        composable(NavRoutes.FakeCall.route) {
+                            FakeCallScreen(
                                 onNavigateBack = { navController.popBackStack() }
                             )
                         }
