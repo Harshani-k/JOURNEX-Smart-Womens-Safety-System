@@ -38,3 +38,38 @@ def test_forgot_password_uses_gmail_smtp_when_configured(client, app, monkeypatc
     assert len(sent_emails) == 1
     assert sent_emails[0][0] == "ananya.gmail@example.com"
     assert len(sent_emails[0][1]) == 6
+
+
+def test_direct_sim_verify_issues_reset_token_and_resets_password(client, app):
+    with app.app_context():
+        user = User(
+            full_name="Ananya",
+            email="simreset@example.com",
+            phone_number="+919788489198",
+            password_hash="old_hash",
+            role="USER",
+        )
+        db.session.add(user)
+        db.session.commit()
+
+    sim_res = client.post(
+        "/api/v1/auth/forgot-password/sim-verify",
+        json={"phone_number": "+919788489198", "role": "USER"},
+    )
+    assert sim_res.status_code == 200
+    sim_data = sim_res.get_json()["data"]
+    assert sim_data["verified"] is True
+    reset_token = sim_data["reset_token"]
+
+    reset_res = client.post(
+        "/api/v1/auth/forgot-password/reset-password",
+        json={
+            "phone_number": "+919788489198",
+            "reset_token": reset_token,
+            "new_password": "NewStrongPassword@123",
+            "confirm_password": "NewStrongPassword@123",
+            "role": "USER",
+        },
+    )
+    assert reset_res.status_code == 200
+    assert reset_res.get_json()["success"] is True

@@ -62,6 +62,45 @@ class PasswordResetService:
     """Production-ready OTP generation, MSG91 delivery, verification, and password reset service."""
 
     @staticmethod
+    def issue_sim_verified_reset_token(phone_number: str, role: Optional[str] = None) -> dict:
+        """
+        Issue a short-lived password reset token directly when on-device SIM verification
+        confirms the registered phone number's SIM card is present on the mobile device.
+        """
+        user = _find_user_for_reset(phone_number, expected_role=role)
+        now = datetime.now(timezone.utc)
+
+        (
+            PasswordResetOTP.query.filter_by(user_id=user.id)
+            .filter(PasswordResetOTP.invalidated_at.is_(None), PasswordResetOTP.used_at.is_(None))
+            .update({"invalidated_at": now}, synchronize_session=False)
+        )
+
+        reset_token = secrets.token_urlsafe(32)
+        record = PasswordResetOTP(
+            user_id=user.id,
+            phone_number=user.phone_number,
+            otp_hash=_hash_secret("otp", user.phone_number, "SIM_VERIFIED"),
+            attempts=0,
+            max_attempts=OTP_MAX_ATTEMPTS,
+            expires_at=now + timedelta(minutes=RESET_TOKEN_EXPIRY_MINUTES),
+            last_sent_at=now,
+            verified_at=now,
+            reset_token_hash=_hash_secret("reset", user.phone_number, reset_token),
+            reset_token_expires_at=now + timedelta(minutes=RESET_TOKEN_EXPIRY_MINUTES),
+        )
+        db.session.add(record)
+        db.session.commit()
+
+        logger.info("Direct SIM-verified reset token issued for user_id=%d", user.id)
+        return {
+            "verified": True,
+            "phone_number": user.phone_number,
+            "reset_token": reset_token,
+            "expires_in_seconds": RESET_TOKEN_EXPIRY_MINUTES * 60,
+        }
+
+    @staticmethod
     def request_otp(phone_number: str, role: Optional[str] = None) -> dict:
         gmail_provider = get_gmail_otp_provider()
         sms_provider = get_otp_sms_provider()

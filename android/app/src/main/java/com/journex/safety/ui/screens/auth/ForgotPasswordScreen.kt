@@ -1,5 +1,7 @@
 package com.journex.safety.ui.screens.auth
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -52,13 +55,19 @@ import com.journex.safety.ui.theme.GuardianTeal
 import com.journex.safety.ui.theme.GuardianTealContainer
 import com.journex.safety.ui.theme.LavenderSurface
 import com.journex.safety.ui.theme.PurplePrimary
+import com.journex.safety.utils.SimCheckStatus
+import com.journex.safety.utils.SimVerificationHelper
+import kotlinx.coroutines.launch
 
 @Composable
 fun ForgotPasswordScreen(
     viewModel: AuthViewModel,
     onNavigateBack: () -> Unit,
-    onOtpSent: () -> Unit
+    onOtpSent: () -> Unit,
+    onSimVerifiedDirectReset: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val resetState by viewModel.passwordResetState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val focusManager = LocalFocusManager.current
@@ -78,6 +87,42 @@ fun ForgotPasswordScreen(
         }
     }
 
+    fun proceedWithSimCheck() {
+        val normalized = PasswordResetValidator.normalizeIndianMobile(phoneInput)
+        if (normalized == null) {
+            phoneError = "Enter a valid 10-digit registered mobile number."
+            return
+        }
+        val simResult = SimVerificationHelper.verifySimOnDevice(context, normalized)
+        when (simResult.status) {
+            SimCheckStatus.VERIFIED_MATCH -> {
+                phoneError = null
+                viewModel.proceedWithSimVerifiedReset(
+                    phoneInput = phoneInput,
+                    onResetReady = onSimVerifiedDirectReset
+                )
+            }
+            SimCheckStatus.NUMBER_HIDDEN_BY_CARRIER -> {
+                phoneError = null
+                scope.launch { snackbarHostState.showSnackbar(simResult.message) }
+                viewModel.requestPasswordResetOtp(phoneInput = phoneInput, onOtpSent = onOtpSent)
+            }
+            SimCheckStatus.MISMATCH, SimCheckStatus.NO_SIM_DETECTED, SimCheckStatus.PERMISSION_REQUIRED -> {
+                phoneError = simResult.message
+            }
+        }
+    }
+
+    val simPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            proceedWithSimCheck()
+        } else {
+            phoneError = "Phone permission is required to verify your SIM card on this device."
+        }
+    }
+
     fun submitMobile() {
         focusManager.clearFocus()
         viewModel.clearPasswordResetMessages()
@@ -86,8 +131,11 @@ fun ForgotPasswordScreen(
             phoneError = "Enter a valid 10-digit registered mobile number."
             return
         }
-        phoneError = null
-        viewModel.requestPasswordResetOtp(phoneInput = phoneInput, onOtpSent = onOtpSent)
+        if (!SimVerificationHelper.hasSimReadPermission(context)) {
+            simPermLauncher.launch(SimVerificationHelper.requiredPermission())
+            return
+        }
+        proceedWithSimCheck()
     }
 
     Scaffold(

@@ -123,6 +123,29 @@ class AuthRepository(
         true
     }
 
+    suspend fun verifySimForPasswordReset(
+        phoneNumber: String,
+        role: String? = null
+    ): AuthResult<VerifyOtpData> = withContext(Dispatchers.IO) {
+        try {
+            val response = authApi.verifySimForPasswordReset(
+                RequestOtpRequest(phoneNumber = phoneNumber, role = role)
+            )
+            if (response.isSuccessful && response.body()?.success == true) {
+                val payload = response.body()?.data
+                if (payload != null) {
+                    AuthResult.Success(payload)
+                } else {
+                    AuthResult.Error("Invalid server response during SIM verification.")
+                }
+            } else {
+                AuthResult.Error(parseErrorMessage(response.errorBody()?.string()) ?: "SIM verification failed.")
+            }
+        } catch (e: Exception) {
+            AuthResult.Error(e.localizedMessage ?: "Network error while verifying SIM.")
+        }
+    }
+
     suspend fun requestPasswordResetOtp(
         phoneNumber: String,
         role: String? = null

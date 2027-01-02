@@ -236,6 +236,9 @@ class MainActivity : ComponentActivity() {
                                 onNavigateBack = { navController.popBackStack() },
                                 onOtpSent = {
                                     navController.navigate(NavRoutes.VerifyOtp.route)
+                                },
+                                onSimVerifiedDirectReset = {
+                                    navController.navigate(NavRoutes.ResetPassword.route)
                                 }
                             )
                         }

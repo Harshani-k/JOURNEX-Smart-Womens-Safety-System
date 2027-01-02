@@ -96,6 +96,27 @@ def logout():
     )
 
 
+@auth_bp.route("/forgot-password/sim-verify", methods=["POST"])
+@limiter.limit("5 per minute")
+def forgot_password_sim_verify():
+    """Issue a reset token directly after on-device SIM verification matches the registered number."""
+    payload = request.get_json(silent=True)
+    is_valid, error_msg, cleaned_data = validate_forgot_password_request_payload(payload)
+    if not is_valid:
+        raise BadRequestException(error_msg)
+
+    result = PasswordResetService.issue_sim_verified_reset_token(
+        phone_number=cleaned_data["phone_number"],
+        role=cleaned_data.get("role"),
+    )
+    return api_response(
+        data=result,
+        message="SIM verified. You may now set a new password.",
+        status_code=200,
+        success=True,
+    )
+
+
 @auth_bp.route("/forgot-password/request-otp", methods=["POST"])
 @limiter.limit("5 per minute")
 def forgot_password_request_otp():

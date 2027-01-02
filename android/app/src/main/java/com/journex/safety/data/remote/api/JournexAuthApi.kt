@@ -45,6 +45,11 @@ interface JournexAuthApi {
         @Header("Authorization") bearerToken: String
     ): Response<ApiResponse<Unit>>
 
+    @POST("api/v1/auth/forgot-password/sim-verify")
+    suspend fun verifySimForPasswordReset(
+        @Body request: RequestOtpRequest
+    ): Response<ApiResponse<VerifyOtpData>>
+
     @POST("api/v1/auth/forgot-password/request-otp")
     suspend fun requestPasswordResetOtp(
         @Body request: RequestOtpRequest

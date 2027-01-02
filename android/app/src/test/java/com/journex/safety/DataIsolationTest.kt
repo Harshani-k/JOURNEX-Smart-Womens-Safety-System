@@ -187,6 +187,8 @@ class DataIsolationTest {
             Response.success(ApiResponse(true, "ok", RefreshTokenData("new", "Bearer"), 200))
         override suspend fun logout(bearerToken: String): Response<ApiResponse<Unit>> =
             Response.success(ApiResponse(true, "ok", Unit, 200))
+        override suspend fun verifySimForPasswordReset(request: RequestOtpRequest): Response<ApiResponse<VerifyOtpData>> =
+            throw UnsupportedOperationException()
         override suspend fun requestPasswordResetOtp(request: RequestOtpRequest): Response<ApiResponse<RequestOtpData>> =
             throw UnsupportedOperationException()
         override suspend fun verifyPasswordResetOtp(request: VerifyOtpRequest): Response<ApiResponse<VerifyOtpData>> =

@@ -177,6 +177,54 @@ class AuthViewModel(
         _passwordResetState.value = PasswordResetUiState(role = role)
     }
 
+    fun proceedWithSimVerifiedReset(
+        phoneInput: String,
+        onResetReady: () -> Unit = {}
+    ) {
+        val normalizedPhone = PasswordResetValidator.normalizeIndianMobile(phoneInput)
+        if (normalizedPhone == null) {
+            _passwordResetState.update {
+                it.copy(errorMessage = "Please enter a valid 10-digit registered mobile number.")
+            }
+            return
+        }
+
+        val currentRole = _passwordResetState.value.role
+        viewModelScope.launch {
+            _passwordResetState.update {
+                it.copy(
+                    phoneNumber = normalizedPhone,
+                    isLoading = true,
+                    errorMessage = null,
+                    successMessage = null
+                )
+            }
+            when (val result = authRepository.verifySimForPasswordReset(normalizedPhone, currentRole)) {
+                is AuthResult.Success -> {
+                    _passwordResetState.update {
+                        it.copy(
+                            isLoading = false,
+                            otpVerified = true,
+                            resetToken = result.data.resetToken,
+                            errorMessage = null,
+                            successMessage = "SIM verified on this device. You can now set a new password."
+                        )
+                    }
+                    onResetReady()
+                }
+                is AuthResult.Error -> {
+                    _passwordResetState.update {
+                        it.copy(
+                            isLoading = false,
+                            otpVerified = false,
+                            errorMessage = result.message
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     fun requestPasswordResetOtp(
         phoneInput: String,
         onOtpSent: () -> Unit = {}
