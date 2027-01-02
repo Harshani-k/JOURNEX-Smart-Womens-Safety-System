@@ -20,13 +20,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.SimCard
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -49,6 +51,7 @@ import com.journex.safety.ui.components.AppDimens
 import com.journex.safety.ui.components.AppTextField
 import com.journex.safety.ui.components.AppTopBar
 import com.journex.safety.ui.components.PrimaryButton
+import com.journex.safety.ui.components.SecondaryButton
 import com.journex.safety.ui.theme.EmergencyRed
 import com.journex.safety.ui.theme.EmergencyRedContainer
 import com.journex.safety.ui.theme.GuardianTeal
@@ -56,6 +59,7 @@ import com.journex.safety.ui.theme.GuardianTealContainer
 import com.journex.safety.ui.theme.LavenderSurface
 import com.journex.safety.ui.theme.PurplePrimary
 import com.journex.safety.utils.SimCheckStatus
+import com.journex.safety.utils.SimSlotInfo
 import com.journex.safety.utils.SimVerificationHelper
 import kotlinx.coroutines.launch
 
@@ -76,6 +80,7 @@ fun ForgotPasswordScreen(
         mutableStateOf(resetState.phoneNumber.removePrefix("+91"))
     }
     var phoneError by remember { mutableStateOf<String?>(null) }
+    var dualSimChoices by remember { mutableStateOf<List<SimSlotInfo>>(emptyList()) }
 
     val isParent = resetState.role.equals("PARENT", ignoreCase = true)
     val accentColor = if (isParent) GuardianTeal else PurplePrimary
@@ -87,25 +92,14 @@ fun ForgotPasswordScreen(
         }
     }
 
-    fun proceedWithSimCheck() {
-        val normalized = PasswordResetValidator.normalizeIndianMobile(phoneInput)
-        if (normalized == null) {
-            phoneError = "Enter a valid 10-digit registered mobile number."
-            return
-        }
-        val simResult = SimVerificationHelper.verifySimOnDevice(context, normalized)
+    fun handleSimResult(simResult: com.journex.safety.utils.SimCheckResult) {
         when (simResult.status) {
-            SimCheckStatus.VERIFIED_MATCH -> {
+            SimCheckStatus.VERIFIED_MATCH, SimCheckStatus.NUMBER_HIDDEN_BY_CARRIER -> {
                 phoneError = null
                 viewModel.proceedWithSimVerifiedReset(
                     phoneInput = phoneInput,
                     onResetReady = onSimVerifiedDirectReset
                 )
-            }
-            SimCheckStatus.NUMBER_HIDDEN_BY_CARRIER -> {
-                phoneError = null
-                scope.launch { snackbarHostState.showSnackbar(simResult.message) }
-                viewModel.requestPasswordResetOtp(phoneInput = phoneInput, onOtpSent = onOtpSent)
             }
             SimCheckStatus.MISMATCH, SimCheckStatus.NO_SIM_DETECTED, SimCheckStatus.PERMISSION_REQUIRED -> {
                 phoneError = simResult.message
@@ -113,10 +107,35 @@ fun ForgotPasswordScreen(
         }
     }
 
+    fun proceedWithSimCheck() {
+        val normalized = PasswordResetValidator.normalizeIndianMobile(phoneInput)
+        if (normalized == null) {
+            phoneError = "Enter a valid 10-digit registered mobile number."
+            return
+        }
+        val activeSims = SimVerificationHelper.getActiveSimSlots(context)
+        if (activeSims.isEmpty()) {
+            phoneError = "No active SIM card detected. Insert your registered SIM card to reset your password."
+            return
+        }
+        if (activeSims.size > 1) {
+            val exactMatch = activeSims.firstOrNull {
+                SimVerificationHelper.normalizeLast10Digits(it.phoneNumber) == normalized
+            }
+            if (exactMatch != null) {
+                handleSimResult(SimVerificationHelper.verifySelectedSimSlot(normalized, exactMatch))
+            } else {
+                dualSimChoices = activeSims
+            }
+            return
+        }
+        handleSimResult(SimVerificationHelper.verifySelectedSimSlot(normalized, activeSims.first()))
+    }
+
     val simPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        if (perms.values.any { it }) {
             proceedWithSimCheck()
         } else {
             phoneError = "Phone permission is required to verify your SIM card on this device."
@@ -132,7 +151,7 @@ fun ForgotPasswordScreen(
             return
         }
         if (!SimVerificationHelper.hasSimReadPermission(context)) {
-            simPermLauncher.launch(SimVerificationHelper.requiredPermission())
+            simPermLauncher.launch(SimVerificationHelper.requiredPermissions())
             return
         }
         proceedWithSimCheck()
@@ -170,8 +189,8 @@ fun ForgotPasswordScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Sms,
-                    contentDescription = "Password Recovery",
+                    imageVector = Icons.Filled.SimCard,
+                    contentDescription = "SIM Verification",
                     tint = accentColor,
                     modifier = Modifier.size(36.dp)
                 )
@@ -191,7 +210,7 @@ fun ForgotPasswordScreen(
             Spacer(modifier = Modifier.height(6.dp))
 
             Text(
-                text = "Enter your registered 10-digit mobile number to receive a 6-digit SMS verification OTP.",
+                text = "Enter your registered 10-digit mobile number. We will verify your SIM card on this device to allow direct password reset.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -251,7 +270,7 @@ fun ForgotPasswordScreen(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = "An SMS OTP will be dispatched via our verified SMS provider and expires in 5 minutes.",
+                    text = "Only the mobile device holding the registered SIM card can reset the password (no OTP required).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -259,7 +278,7 @@ fun ForgotPasswordScreen(
                 Spacer(modifier = Modifier.height(20.dp))
 
                 PrimaryButton(
-                    text = if (resetState.isLoading) "Sending OTP..." else "Send Verification OTP",
+                    text = if (resetState.isLoading) "Verifying SIM..." else "Verify SIM & Reset Password",
                     containerColor = accentColor,
                     isLoading = resetState.isLoading,
                     enabled = !resetState.isLoading,
@@ -269,5 +288,47 @@ fun ForgotPasswordScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+
+    if (dualSimChoices.isNotEmpty()) {
+        val normalized = PasswordResetValidator.normalizeIndianMobile(phoneInput) ?: ""
+        AlertDialog(
+            onDismissRequest = { dualSimChoices = emptyList() },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.SimCard,
+                    contentDescription = "Select SIM",
+                    tint = accentColor
+                )
+            },
+            title = { Text("Select Registered SIM Card", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "2 SIM cards detected. Choose the SIM card registered with $normalized:",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    dualSimChoices.forEach { slot ->
+                        val numLabel = SimVerificationHelper.normalizeLast10Digits(slot.phoneNumber)
+                            ?.let { " ($it)" } ?: ""
+                        SecondaryButton(
+                            text = "SIM ${slot.slotNumber}: ${slot.carrierName}$numLabel",
+                            onClick = {
+                                dualSimChoices = emptyList()
+                                handleSimResult(SimVerificationHelper.verifySelectedSimSlot(normalized, slot))
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { dualSimChoices = emptyList() }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

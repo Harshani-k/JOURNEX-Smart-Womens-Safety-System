@@ -149,16 +149,23 @@ class JourneyTrackingService : Service() {
             shakeDetector = ShakeDetector(this) {
                 serviceScope.launch {
                     val db = JournexDatabase.getDatabase(this@JourneyTrackingService)
+                    val contacts = db.contactDao().getAllContacts()
+                    if (contacts.isEmpty()) {
+                        val note = buildNotification("Shake SOS: No guardian saved! Add a contact or dial 112.")
+                        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        nm.notify(NOTIFICATION_ID, note)
+                        SmsAndCallHelper.placeEmergencyCall(this@JourneyTrackingService, "112")
+                        return@launch
+                    }
                     val lastFix = locationManager.currentLocation.value
                     val appInstance = applicationContext as? JournexApp
-                    val sosResult = appInstance?.emergencyRepository?.triggerEmergencySos(
+                    appInstance?.emergencyRepository?.triggerEmergencySos(
                         journeyId = currentJourneyId.takeIf { it > 0L },
                         triggerType = "SILENT_ALERT",
                         latitude = lastFix?.latitude,
                         longitude = lastFix?.longitude,
                         accuracy = lastFix?.accuracy
                     )
-                    val contacts = db.contactDao().getAllContacts()
                     if (privacyPreferences.isOfflineSmsFallbackEnabled()) {
                         val smsBody = SmsAndCallHelper.buildEmergencySmsBody(
                             userName = sessionManager.getFullName() ?: "Traveler",

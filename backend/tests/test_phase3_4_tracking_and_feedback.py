@@ -65,6 +65,19 @@ def test_public_live_tracking_link_and_html(client, app):
     assert b"leaflet" in html_res.data
     assert b"JOURNEX Live Safety Tracker" in html_res.data
 
+    # Authenticated share-link endpoint returns 24h (86400s) token
+    from flask_jwt_extended import create_access_token
+    with app.app_context():
+        uid = journey.user_id if journey in db.session else 1
+        user_jwt = create_access_token(identity=str(uid), additional_claims={"role": "USER"})
+    share_res = client.get(
+        f"/api/v1/journeys/1/share-link",
+        headers={"Authorization": f"Bearer {user_jwt}"},
+    )
+    assert share_res.status_code == 200
+    assert share_res.get_json()["data"]["expires_in_seconds"] == 86400
+    assert share_res.get_json()["data"]["expires_in_hours"] == 24
+
     # Invalid token rejected
     bad_res = client.get("/api/v1/public/track/invalid-token")
     assert bad_res.status_code == 400

@@ -1,5 +1,6 @@
 package com.journex.safety.data.remote.api
 
+import com.google.gson.annotations.SerializedName
 import com.journex.safety.data.remote.model.ApiResponse
 import com.journex.safety.data.remote.model.JourneyCancelRequest
 import com.journex.safety.data.remote.model.JourneyCreateRequest
@@ -43,4 +44,17 @@ interface JournexJourneyApi {
         @Path("journeyId") journeyId: Long,
         @Body request: JourneyCancelRequest = JourneyCancelRequest()
     ): Response<ApiResponse<JourneyDto>>
+
+    @GET("api/v1/journeys/{id}/share-link")
+    suspend fun getShareLink(
+        @Path("id") journeyId: Long
+    ): Response<ApiResponse<ShareLinkData>>
 }
+
+data class ShareLinkData(
+    @SerializedName("journey_id") val journeyId: Long,
+    @SerializedName("token") val token: String,
+    @SerializedName("track_path") val trackPath: String,
+    @SerializedName("expires_in_seconds") val expiresInSeconds: Int = 86400,
+    @SerializedName("expires_in_hours") val expiresInHours: Int = 24
+)

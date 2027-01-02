@@ -17,7 +17,7 @@ from app.models.emergency_event import EmergencyEvent
 tracking_bp = Blueprint("tracking", __name__)
 
 TRACK_TOKEN_SALT = "journex-live-track-v1"
-TRACK_TOKEN_MAX_AGE_SECONDS = 43200  # 12 hours
+TRACK_TOKEN_MAX_AGE_SECONDS = 86400  # 24 hours
 
 
 def generate_tracking_token(journey_id: int, user_id: int) -> str:
@@ -53,6 +53,7 @@ def create_share_link(journey_id: int):
             "token": token,
             "track_path": f"/track/{token}",
             "expires_in_seconds": TRACK_TOKEN_MAX_AGE_SECONDS,
+            "expires_in_hours": 24,
         },
         message="Live tracking link generated.",
         status_code=200,

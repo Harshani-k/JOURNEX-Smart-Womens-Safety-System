@@ -136,10 +136,13 @@ class AuthRepository(
                 if (payload != null) {
                     AuthResult.Success(payload)
                 } else {
-                    AuthResult.Error("Invalid server response during SIM verification.")
+                    AuthResult.Error(response.body()?.message ?: "Invalid server response during SIM verification.")
                 }
             } else {
-                AuthResult.Error(parseErrorMessage(response.errorBody()?.string()) ?: "SIM verification failed.")
+                val rawErr = response.errorBody()?.string()
+                val parsed = parseErrorMessage(rawErr) ?: response.body()?.message
+                val exact = parsed ?: "Server error (HTTP ${response.code()}): ${rawErr?.take(120) ?: response.message()}"
+                AuthResult.Error(exact)
             }
         } catch (e: Exception) {
             AuthResult.Error(e.localizedMessage ?: "Network error while verifying SIM.")

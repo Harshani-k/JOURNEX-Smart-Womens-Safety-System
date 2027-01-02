@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 
 enum class SimCheckStatus {
@@ -15,6 +16,13 @@ enum class SimCheckStatus {
     NO_SIM_DETECTED,
     PERMISSION_REQUIRED
 }
+
+data class SimSlotInfo(
+    val slotNumber: Int,
+    val subscriptionId: Int,
+    val carrierName: String,
+    val phoneNumber: String?
+)
 
 data class SimCheckResult(
     val status: SimCheckStatus,
@@ -28,17 +36,21 @@ data class SimCheckResult(
  */
 object SimVerificationHelper {
 
-    fun requiredPermission(): String {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Manifest.permission.READ_PHONE_NUMBERS
+    fun requiredPermissions(): Array<String> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            arrayOf(
+                Manifest.permission.READ_PHONE_NUMBERS,
+                Manifest.permission.READ_PHONE_STATE
+            )
         } else {
-            Manifest.permission.READ_PHONE_STATE
+            arrayOf(Manifest.permission.READ_PHONE_STATE)
         }
     }
 
     fun hasSimReadPermission(context: Context): Boolean {
-        val perm = requiredPermission()
-        return ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+        return requiredPermissions().all { perm ->
+            ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+        }
     }
 
     fun normalizeLast10Digits(raw: String?): String? {
@@ -91,6 +103,70 @@ object SimVerificationHelper {
 
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
+    fun getActiveSimSlots(context: Context): List<SimSlotInfo> {
+        if (!hasSimReadPermission(context)) return emptyList()
+        val subManager = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+        val telManager = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+
+        val activeSubs = try {
+            subManager?.activeSubscriptionInfoList.orEmpty()
+        } catch (_: SecurityException) {
+            emptyList()
+        }
+
+        if (activeSubs.isNotEmpty()) {
+            return activeSubs.mapIndexed { idx, info ->
+                val rawNum = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && subManager != null) {
+                    try {
+                        subManager.getPhoneNumber(info.subscriptionId)
+                    } catch (_: Exception) {
+                        info.number
+                    }
+                } else {
+                    info.number
+                }
+                val fallbackLine1 = if (rawNum.isNullOrBlank() && idx == 0) {
+                    try { telManager?.line1Number } catch (_: Exception) { null }
+                } else null
+                SimSlotInfo(
+                    slotNumber = (info.simSlotIndex + 1).coerceAtLeast(idx + 1),
+                    subscriptionId = info.subscriptionId,
+                    carrierName = info.carrierName?.toString()?.ifBlank { null } ?: "SIM ${idx + 1}",
+                    phoneNumber = rawNum?.takeIf { it.isNotBlank() } ?: fallbackLine1
+                )
+            }
+        }
+
+        val simReadyInSlot = try {
+            telManager?.simState == TelephonyManager.SIM_STATE_READY
+        } catch (_: Exception) {
+            false
+        }
+        if (!simReadyInSlot) return emptyList()
+
+        val carrier = try {
+            telManager?.simOperatorName?.ifBlank { null } ?: "SIM 1"
+        } catch (_: Exception) {
+            "SIM 1"
+        }
+        val line1 = try {
+            telManager?.line1Number
+        } catch (_: Exception) {
+            null
+        }
+        return listOf(SimSlotInfo(slotNumber = 1, subscriptionId = -1, carrierName = carrier, phoneNumber = line1))
+    }
+
+    fun verifySelectedSimSlot(enteredPhone: String, slot: SimSlotInfo): SimCheckResult {
+        return evaluateSimMatch(
+            enteredPhone = enteredPhone,
+            simNumbers = listOf(slot.phoneNumber),
+            hasActiveSim = true
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
     fun verifySimOnDevice(context: Context, enteredPhone: String): SimCheckResult {
         if (!hasSimReadPermission(context)) {
             return SimCheckResult(
@@ -100,26 +176,27 @@ object SimVerificationHelper {
         }
 
         val subManager = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
-            ?: return SimCheckResult(
-                status = SimCheckStatus.NO_SIM_DETECTED,
-                message = "Telephony service unavailable on this device."
-            )
+        val telManager = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
 
         val activeSubs = try {
-            subManager.activeSubscriptionInfoList.orEmpty()
+            subManager?.activeSubscriptionInfoList.orEmpty()
         } catch (_: SecurityException) {
-            return SimCheckResult(
-                status = SimCheckStatus.PERMISSION_REQUIRED,
-                message = "Permission required to read active SIM cards."
-            )
+            emptyList()
         }
 
-        if (activeSubs.isEmpty()) {
+        val simReadyInSlot = try {
+            telManager?.simState == TelephonyManager.SIM_STATE_READY
+        } catch (_: Exception) {
+            false
+        }
+
+        val hasActiveSim = activeSubs.isNotEmpty() || simReadyInSlot
+        if (!hasActiveSim) {
             return evaluateSimMatch(enteredPhone, emptyList(), hasActiveSim = false)
         }
 
-        val simNumbers = activeSubs.map { info ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val subNumbers = activeSubs.map { info ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && subManager != null) {
                 try {
                     subManager.getPhoneNumber(info.subscriptionId)
                 } catch (_: Exception) {
@@ -129,7 +206,12 @@ object SimVerificationHelper {
                 info.number
             }
         }
+        val line1 = try {
+            telManager?.line1Number
+        } catch (_: Exception) {
+            null
+        }
 
-        return evaluateSimMatch(enteredPhone, simNumbers, hasActiveSim = true)
+        return evaluateSimMatch(enteredPhone, subNumbers + listOf(line1), hasActiveSim = true)
     }
 }

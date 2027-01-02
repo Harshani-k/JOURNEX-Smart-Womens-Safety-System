@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -1290,6 +1291,36 @@ fun ActiveJourneyScreen(
                 text = "Safe Exit / Fake Call",
                 icon = Icons.Default.Phone,
                 onClick = onNavigateToFakeCall
+            )
+
+            // 7b-2. Share 24h Temporary Live Status Link
+            SecondaryButton(
+                text = "Share 24h Live Status Link",
+                icon = Icons.Default.Share,
+                onClick = {
+                    scope.launch {
+                        try {
+                            val resp = com.journex.safety.data.remote.RetrofitClient.journeyApi.getShareLink(journeyId)
+                            val data = resp.body()?.data
+                            if (resp.isSuccessful && data != null) {
+                                val baseUrl = com.journex.safety.data.remote.RetrofitClient.BASE_URL.trimEnd('/')
+                                val shareUrl = "$baseUrl${data.trackPath}"
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(
+                                        Intent.EXTRA_TEXT,
+                                        "Track my JOURNEX live safety status (valid 24h): $shareUrl"
+                                    )
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "Share 24h Live Status Link"))
+                            } else {
+                                snackbarHostState.showSnackbar("Unable to generate 24h link (HTTP ${resp.code()}).")
+                            }
+                        } catch (e: Exception) {
+                            snackbarHostState.showSnackbar(e.localizedMessage ?: "Network error generating 24h link.")
+                        }
+                    }
+                }
             )
 
             // 7c. Demo Simulation Mode (Viva / Evaluator Playback)

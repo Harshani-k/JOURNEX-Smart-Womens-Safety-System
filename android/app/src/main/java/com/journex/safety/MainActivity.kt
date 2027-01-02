@@ -105,6 +105,7 @@ class MainActivity : ComponentActivity() {
                     val dashboardState by dashboardViewModel.uiState.collectAsState()
                     val sessionState by app.sessionManager.sessionState.collectAsState()
                     val scope = androidx.compose.runtime.rememberCoroutineScope()
+                    val showMissingGuardianDialog = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
 
                     androidx.compose.runtime.DisposableEffect(sessionState.isLoggedIn, sessionState.role) {
                         val privacyPrefs = PrivacyPreferences(this@MainActivity)
@@ -112,12 +113,16 @@ class MainActivity : ComponentActivity() {
                             ShakeDetector(this@MainActivity) {
                                 if (privacyPrefs.isShakeToSosEnabled() && !JourneyTrackingService.isServiceRunning.value) {
                                     scope.launch {
+                                        val contacts = app.database.contactDao().getAllContacts()
+                                        if (contacts.isEmpty()) {
+                                            showMissingGuardianDialog.value = true
+                                            return@launch
+                                        }
                                         app.emergencyRepository.triggerEmergencySos(
                                             journeyId = dashboardState.activeJourneyId,
                                             triggerType = "SILENT_ALERT"
                                         )
                                         if (privacyPrefs.isOfflineSmsFallbackEnabled()) {
-                                            val contacts = app.database.contactDao().getAllContacts()
                                             val smsBody = SmsAndCallHelper.buildEmergencySmsBody(
                                                 userName = app.sessionManager.getFullName() ?: "Traveler",
                                                 triggerType = "SHAKE_SOS",
@@ -130,16 +135,10 @@ class MainActivity : ComponentActivity() {
                                                 contacts.map { it.phone },
                                                 smsBody
                                             )
-                                            val primary = contacts.firstOrNull { it.isPrimary } ?: contacts.firstOrNull()
-                                            if (primary != null) {
-                                                SmsAndCallHelper.placeEmergencyCall(this@MainActivity, primary.phone)
-                                            }
-                                        } else {
-                                            val contacts = app.database.contactDao().getAllContacts()
-                                            val primary = contacts.firstOrNull { it.isPrimary } ?: contacts.firstOrNull()
-                                            if (primary != null) {
-                                                SmsAndCallHelper.placeEmergencyCall(this@MainActivity, primary.phone)
-                                            }
+                                        }
+                                        val primary = contacts.firstOrNull { it.isPrimary } ?: contacts.firstOrNull()
+                                        if (primary != null) {
+                                            SmsAndCallHelper.placeEmergencyCall(this@MainActivity, primary.phone)
                                         }
                                     }
                                 }
@@ -148,6 +147,38 @@ class MainActivity : ComponentActivity() {
                         onDispose {
                             detector?.stop()
                         }
+                    }
+
+                    if (showMissingGuardianDialog.value) {
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { showMissingGuardianDialog.value = false },
+                            title = { androidx.compose.material3.Text("No Guardian Contact Added") },
+                            text = {
+                                androidx.compose.material3.Text(
+                                    "Shake SOS detected, but no trusted guardian number is saved. Add a guardian contact now or place an SOS call to 112?"
+                                )
+                            },
+                            confirmButton = {
+                                androidx.compose.material3.TextButton(
+                                    onClick = {
+                                        showMissingGuardianDialog.value = false
+                                        navController.navigate(NavRoutes.Contacts.route)
+                                    }
+                                ) {
+                                    androidx.compose.material3.Text("Add Guardian")
+                                }
+                            },
+                            dismissButton = {
+                                androidx.compose.material3.TextButton(
+                                    onClick = {
+                                        showMissingGuardianDialog.value = false
+                                        SmsAndCallHelper.placeEmergencyCall(this@MainActivity, "112")
+                                    }
+                                ) {
+                                    androidx.compose.material3.Text("Call 112 (SOS)")
+                                }
+                            }
+                        )
                     }
 
                     val startDestination = remember(sessionState.isLoggedIn, sessionState.role) {
